@@ -3,7 +3,7 @@
 Private dashboard with every snimai.pro Instagram post and its full stats history.
 Data refreshes daily from the official Instagram API. Built for the snimai.pro social media team.
 
-- **Web app:** `web/` (React, hosted free on Cloudflare)
+- **Web app:** `web/` (React, hosted on Vercel)
 - **Database + login:** Supabase (`supabase/`)
 - **Daily data sync:** GitHub Actions (`ingest/`, `.github/workflows/ingest.yml`)
 - **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -21,7 +21,7 @@ Without a backend configured, the site runs in demo mode with sample data.
    insert into public.allowed_users (email) values ('your@email.com');
    ```
 4. Authentication > URL Configuration: set **Site URL** to
-   your Cloudflare site URL (step 4) and add it to Redirect URLs.
+   your Vercel site URL (step 4) and add it to Redirect URLs.
 5. Project Settings > API: copy the **Project URL**, the **anon key** and the **service_role key**.
 
 ### 2. Instagram token
@@ -41,26 +41,24 @@ Repo > Settings > Secrets and variables > Actions > New repository secret:
 | `SUPABASE_SERVICE_ROLE_KEY` | service_role key (keep private) |
 | `IG_TOKEN` | Instagram token |
 
-### 4. Cloudflare hosting (free, works with private repos)
+### 4. Vercel hosting
 
-1. dash.cloudflare.com > **Workers & Pages** > Create > Import a repository > pick `snimaipro-social-hub`.
-2. Settings:
-   - Root directory (path): `web`
-   - Build command: `npm ci && npm run build`
-   - Deploy command: `npx wrangler deploy` (uses `web/wrangler.jsonc`)
-3. Variables (Settings > Build > Variables and secrets, used at build time):
+1. vercel.com > **Add New > Project** > Import `snimaipro-social-hub` from GitHub.
+2. **Root Directory: `web`** (click Edit next to it). Framework is detected as Vite; build settings come from `web/vercel.json`.
+3. Environment Variables:
    - `VITE_SUPABASE_URL` = Supabase Project URL
    - `VITE_SUPABASE_ANON_KEY` = anon key
-4. Every push to `main` redeploys automatically. The site lives at
-   `https://snimaipro-social-hub.<your-subdomain>.workers.dev/`.
+4. Deploy. Every push to `main` redeploys automatically. The site lives at
+   `https://snimaipro-social-hub.vercel.app/` (or the domain Vercel shows).
 
 Without the two `VITE_` variables the site runs in demo mode with sample data.
+Variables are read at build time, so redeploy after adding or changing them.
 
 ### 5. First run
 
 Actions > **Instagram ingest** > Run workflow (tick *full sync*).
-Open your Cloudflare site URL and log in with your email.
-If you added the Supabase variables after the first deploy, trigger a new build in Cloudflare (Deployments > Retry, or push any commit).
+Open your Vercel site URL and log in with your email.
+If you added the Supabase variables after the first deploy, redeploy in Vercel (Deployments > ... > Redeploy).
 
 ## Security
 
