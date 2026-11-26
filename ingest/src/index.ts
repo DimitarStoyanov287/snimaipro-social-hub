@@ -5,7 +5,7 @@ import { runSync } from './sync.js';
 import { resolveToken } from './token.js';
 
 async function main(): Promise<void> {
-  const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, IG_TOKEN, FULL_SYNC, IG_API_VERSION } = process.env;
+  const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, IG_TOKEN, IG_USER_ID, FULL_SYNC, IG_API_VERSION } = process.env;
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required');
   }
@@ -20,6 +20,7 @@ async function main(): Promise<void> {
       new IgClient({
         token: await resolveToken({ db, envToken: IG_TOKEN }),
         version: IG_API_VERSION || 'v25.0',
+        userId: IG_USER_ID || undefined,
       }),
   });
 }

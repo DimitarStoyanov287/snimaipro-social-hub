@@ -98,15 +98,27 @@ export async function refreshAccessToken(
   return body.access_token;
 }
 
+/**
+ * Facebook-issued tokens (system-user tokens from "Unified login", prefix EAA) talk to
+ * graph.facebook.com and address the Instagram account by its id. Instagram Login tokens
+ * (prefix IG) use graph.instagram.com and "me".
+ */
+export function isFacebookToken(token: string): boolean {
+  return token.startsWith('EAA');
+}
+
 export interface IgClientOptions {
   token: string;
   version?: string;
+  /** Instagram account id. Required for Facebook-issued (EAA...) tokens. */
+  userId?: string;
   fetchFn?: FetchFn;
   sleep?: SleepFn;
 }
 
 export class IgClient {
   private readonly base: string;
+  private readonly self: string;
   private readonly token: string;
   private readonly fetchFn?: FetchFn;
   private readonly sleep?: SleepFn;
@@ -115,7 +127,11 @@ export class IgClient {
 
   constructor(o: IgClientOptions) {
     this.token = o.token;
-    this.base = `https://graph.instagram.com/${o.version ?? 'v25.0'}/`;
+    const fb = isFacebookToken(o.token);
+    if (fb && !o.userId) throw new Error('IG_USER_ID is required for Facebook-issued (EAA...) tokens');
+    const host = fb ? 'graph.facebook.com' : 'graph.instagram.com';
+    this.base = `https://${host}/${o.version ?? 'v25.0'}/`;
+    this.self = fb ? (o.userId as string) : 'me';
     this.fetchFn = o.fetchFn;
     this.sleep = o.sleep;
   }
@@ -130,14 +146,14 @@ export class IgClient {
   }
 
   async getProfile(): Promise<IgProfile> {
-    return (await this.get('me', { fields: 'username,followers_count,follows_count,media_count' })) as IgProfile;
+    return (await this.get(this.self, { fields: 'username,followers_count,follows_count,media_count' })) as IgProfile;
   }
 
   /** Media newest first. With `since`, stops paging once posts are older than that instant. */
   async listMedia(since?: Date): Promise<IgMedia[]> {
     const out: IgMedia[] = [];
     let next: string | null = null;
-    let page = (await this.get('me/media', { fields: MEDIA_FIELDS, limit: 50 })) as MediaPage;
+    let page = (await this.get(`${this.self}/media`, { fields: MEDIA_FIELDS, limit: 50 })) as MediaPage;
     for (;;) {
       let reachedOld = false;
       for (const m of page.data ?? []) {
@@ -156,7 +172,7 @@ export class IgClient {
 
   /** Account totals for [since, until] (unix seconds, one day at a time). */
   getAccountTotals(since: number, until: number): Promise<InsightValues> {
-    return this.insightsWithFallback('me/insights', 'ACCOUNT', ACCOUNT_METRICS, {
+    return this.insightsWithFallback(`${this.self}/insights`, 'ACCOUNT', ACCOUNT_METRICS, {
       period: 'day',
       metric_type: 'total_value',
       since,
@@ -166,7 +182,7 @@ export class IgClient {
 
   /** Net follower change per day, keyed by the API end_time of each day. */
   async getFollowerSeries(since: number, until: number): Promise<{ endTime: string; value: number }[]> {
-    const body = (await this.get('me/insights', { metric: 'follower_count', period: 'day', since, until })) as {
+    const body = (await this.get(`${this.self}/insights`, { metric: 'follower_count', period: 'day', since, until })) as {
       data?: { values?: { value?: number; end_time?: string }[] }[];
     };
     const values = body.data?.[0]?.values ?? [];

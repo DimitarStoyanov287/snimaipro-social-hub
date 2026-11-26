@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { refreshAccessToken, type FetchFn, type SleepFn } from './instagram.js';
+import { isFacebookToken, refreshAccessToken, type FetchFn, type SleepFn } from './instagram.js';
 import { errorMessage } from './redact.js';
 
 export const TOKEN_KEY = 'ig_token';
@@ -23,6 +23,8 @@ export interface ResolveTokenOpts {
 
 /** Token from app_secrets (falls back to IG_TOKEN env), refreshed and stored back when stale. */
 export async function resolveToken(o: ResolveTokenOpts): Promise<string> {
+  // System-user tokens never expire and cannot be refreshed: use the secret as is.
+  if (o.envToken && isFacebookToken(o.envToken)) return o.envToken;
   const now = o.now ?? new Date();
   const { data: row, error } = await o.db
     .from('app_secrets')

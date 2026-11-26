@@ -28,6 +28,8 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       IG_TOKEN: ${{ secrets.IG_TOKEN }}
+      # snimai.pro Instagram account id (not secret). Needed for system-user (EAA...) tokens.
+      IG_USER_ID: ${{ vars.IG_USER_ID || '17841477124068341' }}
       FULL_SYNC: ${{ inputs.full_sync && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
