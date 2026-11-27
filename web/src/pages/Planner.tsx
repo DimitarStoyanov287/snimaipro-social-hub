@@ -11,7 +11,7 @@ import {
 } from '../lib/dates';
 import { WEEKDAYS, WEEKDAYS_LONG } from '../lib/labels';
 import {
-  DEFAULT_TIME, isActive, PLAN_FORMAT_LABELS, PLAN_FORMATS, PLAN_STATUSES, planDay, postsWord, sortByTime, STATUS_COLORS,
+  DEFAULT_TIME, isActive, PLAN_FORMAT_LABELS, PLAN_FORMATS, PLAN_STATUSES, planDay, planFormatOfPost, postsWord, sortByTime, STATUS_COLORS,
   STATUS_LABELS, TARGET_PER_WEEK, weekCount,
 } from '../lib/planner';
 import { useAsync } from '../lib/useAsync';
@@ -19,6 +19,8 @@ import { useMedia } from '../lib/useMedia';
 import type { PlannedPost, PlannedPostInput, PlannedPostPatch, PlanStatus } from '../types/db';
 
 type View = 'month' | 'week' | 'board';
+const IG_PREFIX = 'ig:';
+const isPostCard = (p: PlannedPost) => p.id.startsWith(IG_PREFIX);
 type EditorState = { plan: PlannedPost | null; defaults?: Partial<PlannedPostInput> } | null;
 const HINT_DAYS = 14;
 
@@ -63,6 +65,26 @@ export default function Planner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planParam, q.data]);
 
+  // Every real Instagram post shows in the calendar. Posts without a plan get a read-only
+  // "published" card (id ig:<postId>); opening it creates a real plan linked to the post.
+  const postCards = useMemo<PlannedPost[]>(() => {
+    const linked = new Set(plans.map((p) => p.linked_post_id).filter(Boolean) as string[]);
+    return (posts ?? [])
+      .filter((p) => !linked.has(p.id) && p.product_type !== 'STORY')
+      .map((p) => ({
+        id: `${IG_PREFIX}${p.id}`,
+        title: (p.caption || '').split('\n').find((l) => l.trim())?.trim().slice(0, 90) || 'Публикация без текст',
+        format: planFormatOfPost(p),
+        status: 'published' as PlanStatus,
+        planned_for: p.posted_at,
+        topic: p.topic, hook_type: p.hook_type, hook: null,
+        caption: p.caption || null, script: null, notes: null, owner: null,
+        linked_post_id: p.id, created_by: null,
+        created_at: p.posted_at, updated_at: p.posted_at,
+      }));
+  }, [posts, plans]);
+  const allPlans = useMemo(() => [...plans, ...postCards], [plans, postCards]);
+
   const owners = useMemo(() => {
     const s = new Set<string>();
     plans.forEach((p) => p.owner && s.add(p.owner));
@@ -70,10 +92,10 @@ export default function Planner() {
     return [...s].sort();
   }, [plans, email]);
 
-  const visible = useMemo(() => plans.filter((p) =>
+  const visible = useMemo(() => allPlans.filter((p) =>
     (fFormat === 'all' || p.format === fFormat) &&
     (fStatus === 'all' || p.status === fStatus) &&
-    (fOwner === 'all' || (fOwner === 'none' ? !p.owner : p.owner === fOwner))), [plans, fFormat, fStatus, fOwner]);
+    (fOwner === 'all' || (fOwner === 'none' ? !p.owner : p.owner === fOwner))), [allPlans, fFormat, fStatus, fOwner]);
 
   const byDay = useMemo(() => {
     const m = new Map<string, PlannedPost[]>();
@@ -90,9 +112,9 @@ export default function Planner() {
   // Days that really have nothing planned (ignores filters and cancelled plans).
   const busyDays = useMemo(() => {
     const s = new Set<string>();
-    plans.forEach((p) => { const d = planDay(p); if (d && isActive(p)) s.add(d); });
+    allPlans.forEach((p) => { const d = planDay(p); if (d && isActive(p)) s.add(d); });
     return s;
-  }, [plans]);
+  }, [allPlans]);
   const isEmptyHint = useCallback(
     (d: string) => d >= today && d < addDays(today, HINT_DAYS) && !busyDays.has(d), [today, busyDays],
   );
@@ -140,6 +162,11 @@ export default function Planner() {
     } catch (e) { setToast((e as Error).message); }
   };
 
+  const openFromPost = (pc: PlannedPost) => {
+    const { id: _id, created_at: _c, updated_at: _u, created_by: _b, ...rest } = pc;
+    setEditor({ plan: null, defaults: { ...rest, owner: email } });
+  };
+
   const openNew = (day?: string) => setEditor({
     plan: null,
     defaults: day ? { planned_for: sofiaToIso(day, DEFAULT_TIME), status: 'draft' } : { status: 'idea', planned_for: null },
@@ -179,15 +206,19 @@ export default function Planner() {
   const weekStart = startOfWeek(cursor);
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const weeks = monthWeeks(cursor);
-  const thisWeek = weekCount(plans, today);
-  const nextWeek = weekCount(plans, addDays(today, 7));
+  const thisWeek = weekCount(allPlans, today);
+  const nextWeek = weekCount(allPlans, addDays(today, 7));
   const label = view === 'week' ? `${fmtDayShort(weekDays[0])} до ${fmtDayShort(weekDays[6])}` : fmtMonth(cursor);
   const step = (dir: -1 | 1) => setCursor(view === 'week' ? addDays(cursor, dir * 7) : addMonths(startOfMonth(cursor), dir));
   const filtersOn = fFormat !== 'all' || fStatus !== 'all' || fOwner !== 'all';
 
   const cardProps = (p: PlannedPost) => ({
     plan: p, post: p.linked_post_id ? postMap.get(p.linked_post_id) : undefined,
-    dragging: dragId === p.id, onOpen: (pl: PlannedPost) => setEditor({ plan: pl }), onDragStart, onDragEnd,
+    dragging: dragId === p.id,
+    onOpen: (pl: PlannedPost) => (isPostCard(pl) ? openFromPost(pl) : setEditor({ plan: pl })),
+    // A published Instagram post cannot be moved in time.
+    onDragStart: isPostCard(p) ? undefined : onDragStart,
+    onDragEnd,
   });
   const dayRowProps = {
     today, byDay, isEmptyHint, over, zone, dropDay, openNew, cardProps,
