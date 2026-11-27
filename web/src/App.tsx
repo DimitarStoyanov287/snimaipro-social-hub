@@ -10,6 +10,8 @@ const Overview = lazy(() => import('./pages/Overview'));
 const Posts = lazy(() => import('./pages/Posts'));
 const PostDetail = lazy(() => import('./pages/PostDetail'));
 const Compare = lazy(() => import('./pages/Compare'));
+const Planner = lazy(() => import('./pages/Planner'));
+const Followers = lazy(() => import('./pages/Followers'));
 const Sync = lazy(() => import('./pages/Sync'));
 
 export default function App() {
@@ -25,6 +27,8 @@ export default function App() {
             <Route index element={<Overview />} />
             <Route path="posts" element={<Posts />} />
             <Route path="posts/:id" element={<PostDetail />} />
+            <Route path="planner" element={<Planner />} />
+            <Route path="followers" element={<Followers />} />
             <Route path="compare" element={<Compare />} />
             <Route path="sync" element={<Sync />} />
             <Route path="*" element={<Navigate to="/" replace />} />

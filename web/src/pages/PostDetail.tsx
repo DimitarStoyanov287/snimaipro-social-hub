@@ -11,6 +11,8 @@ import { formatLabel, HOOKS, hookLabel, METRIC_LABELS, RATE_LABELS, TOPICS, topi
 import { averages, settled } from '../lib/stats';
 import { useAsync } from '../lib/useAsync';
 import type { HookType, PostMetric, Topic } from '../types/db';
+import ResultsPanel from '../components/ResultsPanel';
+import { attributeFollowers } from '../lib/followers';
 import { FreshBadge } from './Posts';
 
 type GrowthKey = 'reach' | 'views' | 'likes' | 'saved' | 'shares';
@@ -22,8 +24,8 @@ const GROWTH: Array<{ value: GrowthKey; label: string }> = [
 export default function PostDetail() {
   const { id = '' } = useParams();
   const q = useAsync(async () => {
-    const [detail, posts] = await Promise.all([api.getPost(id), api.getPosts()]);
-    return { detail, posts };
+    const [detail, posts, daily, plans] = await Promise.all([api.getPost(id), api.getPosts(), api.getAccountDaily(), api.getPlannedPosts()]);
+    return { detail, posts, daily, plans };
   }, [id]);
   const [metric, setMetric] = useState<GrowthKey>('reach');
   const [topic, setTopic] = useState('');
@@ -60,6 +62,8 @@ export default function PostDetail() {
     } catch (e) { setSave({ s: 'error', msg: (e as Error).message }); }
   }
 
+  const attribution = attributeFollowers(q.data.posts, q.data.daily).get(post.id);
+  const plan = q.data.plans.find((p) => p.linked_post_id === post.id) ?? null;
   const metrics = Object.entries(METRIC_LABELS) as Array<[keyof typeof METRIC_LABELS, string]>;
   const series = history.map((h: PostMetric) => ({ day: h.captured_on, value: h[metric] }));
 
@@ -111,6 +115,8 @@ export default function PostDetail() {
           </div>
         )}
       </dl>
+
+      <ResultsPanel postId={post.id} attribution={attribution} follows={post.follows} plan={plan} />
 
       <h2 className="panel-title mt-10">Спрямо средното за профила</h2>
       <p className="text-sm text-cream-dim">Средното е от {fmtInt(avgs.count)} други публикации със задържани данни.</p>

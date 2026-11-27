@@ -107,3 +107,64 @@ export interface AllowedUser {
 }
 
 export type PostTagPatch = Partial<Pick<Post, 'topic' | 'hook_type' | 'notes'>>;
+
+// ---------- v2: mirrors supabase/migrations/0002_planner_results.sql ----------
+
+/** Table public.post_results: one manual log entry per post. */
+export interface PostResult {
+  id: number;
+  post_id: string;
+  entry_date: string; // date, YYYY-MM-DD
+  rentals: number;
+  inquiries: number;
+  signups: number;
+  note: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export type PostResultInput = Pick<PostResult, 'post_id' | 'entry_date' | 'rentals' | 'inquiries' | 'signups' | 'note'>;
+export type PostResultPatch = Partial<Omit<PostResultInput, 'post_id'>>;
+
+/** View public.post_results_totals. */
+export interface PostResultsTotals {
+  post_id: string;
+  rentals: number;
+  inquiries: number;
+  signups: number;
+  entries: number;
+  last_entry: string | null;
+}
+
+/** View public.post_overview: post_latest + summed manual results. */
+export interface PostOverview extends PostLatest {
+  rentals: number;
+  inquiries: number;
+  signups: number;
+}
+
+export type PlanFormat = 'REELS' | 'CAROUSEL' | 'IMAGE' | 'STORY';
+export type PlanStatus = 'idea' | 'draft' | 'ready' | 'scheduled' | 'published' | 'cancelled';
+
+/** Table public.planned_posts. planned_for null = backlog idea. */
+export interface PlannedPost {
+  id: string;
+  title: string;
+  format: PlanFormat;
+  status: PlanStatus;
+  planned_for: string | null; // timestamptz
+  topic: string | null;
+  hook_type: string | null;
+  hook: string | null;
+  caption: string | null;
+  script: string | null;
+  notes: string | null;
+  owner: string | null;
+  linked_post_id: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PlannedPostInput = Partial<Omit<PlannedPost, 'id' | 'created_at' | 'updated_at' | 'created_by'>> & { title: string };
+export type PlannedPostPatch = Partial<Omit<PlannedPost, 'id' | 'created_at' | 'updated_at' | 'created_by'>>;

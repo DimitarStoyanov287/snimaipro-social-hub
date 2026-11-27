@@ -1,6 +1,9 @@
 import type {
-  AccountDaily, AccountSnapshot, HookType, IngestRun, PostLatest, PostMetric, PostTagPatch, Topic,
+  AccountDaily, AccountSnapshot, HookType, IngestRun, PlannedPost, PostLatest, PostMetric, PostOverview, PostResult,
+  PostTagPatch, Topic,
 } from '../types/db';
+import { addDays, sofiaToIso, sofiaYmd } from '../lib/dates';
+import { planFormatOfPost } from '../lib/planner';
 import type { DataApi, PostDetail } from './types';
 
 // ---------- deterministic PRNG so demo data is stable between reloads ----------
@@ -241,20 +244,133 @@ function buildRuns(): IngestRun[] {
   return runs;
 }
 
+// ---------- v2 mock: results and planner ----------
+const OWNERS = ['demo@snimai.pro', 'smm@snimai.pro'];
+const uid = () =>
+  (typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/[x]/g, () => Math.floor(Math.random() * 16).toString(16)));
+
+function buildResults(posts: PostLatest[]): PostResult[] {
+  const out: PostResult[] = [];
+  const today = sofiaYmd(now);
+  const pool = posts.filter((p) => !p.too_fresh);
+  let id = 1;
+  // Roughly every third settled post has manual results, so ~20 of 58.
+  pool.forEach((p, idx) => {
+    if (idx % 3 !== 1 && idx !== 0) return;
+    const entries = 1 + Math.floor(rnd() * 3);
+    for (let k = 0; k < entries; k++) {
+      const day = addDays(sofiaYmd(p.posted_at), 2 + k * 6 + Math.floor(rnd() * 4));
+      if (day > today) continue;
+      const hot = weighted<number>([[0, 4], [1, 3], [2, 2], [3, 1]]);
+      out.push({
+        id: id++, post_id: p.id, entry_date: day,
+        rentals: hot, inquiries: Math.round(between(0, 4) + hot * 2), signups: Math.round(between(0, 3)),
+        note: k === 0 && rnd() < 0.5 ? pick(['Запитвания основно в Instagram DM', 'Двама клиенти след историята', 'Позвъни партньор', 'Регистрации от линка в профила']) : null,
+        created_by: pick(OWNERS), created_at: new Date(sofiaToIso(day, '10:30')).toISOString(),
+      });
+    }
+  });
+  return out;
+}
+
+function buildPlans(posts: PostLatest[]): PlannedPost[] {
+  const out: PlannedPost[] = [];
+  const today = sofiaYmd(now);
+  const stamp = new Date(now - 6 * DAY).toISOString();
+  const base = (o: Partial<PlannedPost> & Pick<PlannedPost, 'title'>): PlannedPost => ({
+    id: uid(), format: 'REELS', status: 'idea', planned_for: null, topic: null, hook_type: null, hook: null,
+    caption: null, script: null, notes: null, owner: OWNERS[0], linked_post_id: null, created_by: OWNERS[0],
+    created_at: stamp, updated_at: stamp, ...o,
+  });
+  const at = (offset: number, hm: string) => sofiaToIso(addDays(today, offset), hm);
+
+  // Past: published plans linked to real mock posts (settled, newest first).
+  const linked = posts.filter((p) => !p.too_fresh).slice(0, 14).filter((_, i) => i % 2 === 0).slice(0, 7);
+  for (const p of linked) {
+    const first = p.caption.split('\n')[0];
+    const title = (first.split(/[.?!]/)[0] || first).slice(0, 64).trim();
+    out.push(base({
+      title, format: planFormatOfPost(p), status: 'published', planned_for: p.posted_at, topic: p.topic, hook_type: p.hook_type,
+      hook: first.slice(0, 90), caption: p.caption, linked_post_id: p.id, owner: pick(OWNERS),
+      notes: p.notes, script: planFormatOfPost(p) === 'REELS' ? '0 до 3 сек: hook с въпроса\n3 до 15 сек: примери от техниката\n15 до 25 сек: CTA към snimai.pro' : null,
+    }));
+  }
+  out.push(base({
+    title: 'Giveaway: ден наем на камера', format: 'REELS', status: 'cancelled', planned_for: at(-4, '19:00'), topic: 'other',
+    notes: 'Отказано: първо уточняваме правилата с адвоката.',
+  }));
+
+  // Upcoming
+  out.push(
+    base({
+      title: 'Сравнение: наем или покупка на Sony FX3', format: 'REELS', status: 'scheduled', planned_for: at(1, '18:00'),
+      topic: 'gear_spotlight', hook_type: 'price_compare', hook: 'Купуваш FX3 за един проект? Първо виж тази сметка.',
+      caption: 'Купуваш Sony FX3 за един проект или го наемаш? Наемът за ден излиза под 3% от цената на покупката. Резервирай в snimai.pro.\n\n#snimaipro #наемнатехника',
+      script: '0 до 3 сек: "Купуваш FX3 за един проект?"\n3 до 12 сек: цена на покупка срещу наем за 3 дни\n12 до 20 сек: календар в платформата\n20 до 25 сек: CTA',
+    }),
+    base({
+      title: '5 неща при получаване на наета камера', format: 'CAROUSEL', status: 'scheduled', planned_for: at(3, '12:00'),
+      topic: 'tips', hook_type: 'list', hook: '5 неща, които да провериш преди да подпишеш приемането',
+      caption: 'Батерии, карти, сензор, обектив, кабели. Запази си списъка за следващата снимачна.\n\n#snimaipro #съвети',
+      script: 'Слайд 1: заглавие\nСлайд 2: батерии\nСлайд 3: карти\nСлайд 4: сензор\nСлайд 5: обектив\nСлайд 6: кабели и CTA',
+    }),
+    base({ title: 'Партньор на седмицата: Electricity', format: 'IMAGE', status: 'scheduled', planned_for: at(6, '19:00'), topic: 'partner', hook_type: 'announcement', owner: OWNERS[1] }),
+    base({
+      title: 'Нова техника: Sigma 35mm f/1.4', format: 'IMAGE', status: 'ready', planned_for: at(2, '11:00'), topic: 'gear_spotlight', hook_type: 'announcement',
+      caption: 'Нова техника в платформата: Sigma 35mm f/1.4. Наеми я директно от собственика.', owner: OWNERS[1],
+    }),
+    base({ title: 'Story: анкета за любима фокусна дължина', format: 'STORY', status: 'ready', planned_for: at(9, '18:00'), topic: 'other', hook_type: 'question' }),
+    base({ title: 'POV: ден преди снимките', format: 'REELS', status: 'draft', planned_for: at(5, '20:00'), topic: 'tips', hook_type: 'pov', hook: 'POV: утре е снимачният ден и ти трябва още една светлина.', script: '0 до 3 сек: POV надпис\n3 до 10 сек: суетене с куфарите\n10 до 15 сек: snimai.pro наличност' }),
+    base({ title: 'Как да добавиш техника в платформата', format: 'CAROUSEL', status: 'draft', planned_for: at(8, '12:00'), topic: 'platform_howto', hook_type: 'question', owner: OWNERS[1] }),
+    base({ title: 'Оператор на седмицата', format: 'REELS', status: 'draft', planned_for: at(12, '18:00'), topic: 'crew_community', hook_type: 'announcement' }),
+  );
+
+  // Backlog
+  out.push(
+    base({ title: 'Обективи под 100 € на ден: топ 5', format: 'CAROUSEL', topic: 'gear_spotlight', hook_type: 'list', hook: 'Топ 5 обектива, които можеш да наемеш под 100 € на ден' }),
+    base({ title: 'Как да изчислиш колко карта ти трябва', format: 'CAROUSEL', topic: 'tips', hook_type: 'question', status: 'draft', notes: 'Формулата за 4K 25 к/с и за 4K 50 к/с.' }),
+    base({ title: 'Интервю със собственик на техника', format: 'REELS', topic: 'crew_community', hook_type: 'relatable', owner: OWNERS[1] }),
+    base({ title: 'Монтажист на седмицата', format: 'IMAGE', topic: 'crew_community', hook_type: 'announcement' }),
+    base({ title: 'Чеклист при връщане на наета техника', format: 'CAROUSEL', topic: 'tips', hook_type: 'list' }),
+    base({ title: 'Дрон или gimbal за музикален клип', format: 'REELS', topic: 'gear_spotlight', hook_type: 'question', hook: 'Дрон или gimbal за клипа? Зависи от едно нещо.' }),
+    base({ title: 'Отстъпка за екипи при партньор', format: 'STORY', topic: 'partner', hook_type: 'announcement' }),
+    base({ title: 'Митове: наемът на техника е скъп', format: 'REELS', topic: 'platform_howto', hook_type: 'price_compare', hook: 'Мит: наемът е по-скъп от покупката. Проверяваме с цифри.', owner: null }),
+  );
+  return out;
+}
+
 export function createMockApi(): DataApi {
   const { posts, history } = buildPosts();
   const { daily, snaps } = buildAccount(posts);
   const runs = buildRuns();
+  const results = buildResults(posts);
+  const plans = buildPlans(posts);
+  let resultSeq = results.length + 100;
   const sleep = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+  const nowIso = () => new Date().toISOString();
+
+  const totals = (postId: string) => {
+    let rentals = 0, inquiries = 0, signups = 0;
+    for (const r of results) if (r.post_id === postId) { rentals += r.rentals; inquiries += r.inquiries; signups += r.signups; }
+    return { rentals, inquiries, signups };
+  };
+  const overview = (p: PostLatest): PostOverview => ({ ...p, ...totals(p.id) });
+  const checkLink = (planId: string | null, postId: string | null | undefined) => {
+    if (postId && plans.some((x) => x.linked_post_id === postId && x.id !== planId)) {
+      throw new Error('Тази публикация вече е свързана с друг план.');
+    }
+  };
 
   return {
     demo: true,
     async isAllowed() { return true; },
-    async getPosts() { await sleep(); return posts.slice(); },
+    async getPosts() { await sleep(); return posts.map(overview); },
     async getPost(id): Promise<PostDetail | null> {
       await sleep(80);
       const post = posts.find((p) => p.id === id);
-      return post ? { post: { ...post }, history: history.get(id) ?? [] } : null;
+      return post ? { post: overview(post), history: history.get(id) ?? [] } : null;
     },
     async updatePostTags(id, patch: PostTagPatch) {
       await sleep(250);
@@ -265,5 +381,57 @@ export function createMockApi(): DataApi {
     async getAccountDaily() { await sleep(); return daily.slice(); },
     async getSnapshots() { await sleep(); return snaps.slice(); },
     async getIngestRuns() { await sleep(); return runs.slice(); },
+
+    async getPostResults(postId) {
+      await sleep(60);
+      return results.filter((r) => r.post_id === postId)
+        .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.id - a.id).map((r) => ({ ...r }));
+    },
+    async getAllResults() { await sleep(60); return results.map((r) => ({ ...r })); },
+    async addPostResult(input) {
+      await sleep(150);
+      if (!posts.some((p) => p.id === input.post_id)) throw new Error('Публикацията не е намерена.');
+      const row: PostResult = { id: ++resultSeq, ...input, note: input.note || null, created_by: 'demo@snimai.pro', created_at: nowIso() };
+      results.push(row);
+      return { ...row };
+    },
+    async updatePostResult(id, patch) {
+      await sleep(150);
+      const r = results.find((x) => x.id === id);
+      if (!r) throw new Error('Записът не е намерен.');
+      Object.assign(r, patch);
+      return { ...r };
+    },
+    async deletePostResult(id) {
+      await sleep(120);
+      const i = results.findIndex((x) => x.id === id);
+      if (i >= 0) results.splice(i, 1);
+    },
+
+    async getPlannedPosts() { await sleep(); return plans.map((p) => ({ ...p })); },
+    async createPlannedPost(input) {
+      await sleep(150);
+      checkLink(null, input.linked_post_id);
+      const row: PlannedPost = {
+        format: 'REELS', status: 'idea', planned_for: null, topic: null, hook_type: null, hook: null, caption: null, script: null,
+        notes: null, owner: null, linked_post_id: null, ...input,
+        id: uid(), created_by: 'demo@snimai.pro', created_at: nowIso(), updated_at: nowIso(),
+      };
+      plans.push(row);
+      return { ...row };
+    },
+    async updatePlannedPost(id, patch) {
+      await sleep(120);
+      const p = plans.find((x) => x.id === id);
+      if (!p) throw new Error('Планът не е намерен.');
+      if (patch.linked_post_id !== undefined) checkLink(id, patch.linked_post_id);
+      Object.assign(p, patch, { updated_at: nowIso() });
+      return { ...p };
+    },
+    async deletePlannedPost(id) {
+      await sleep(120);
+      const i = plans.findIndex((x) => x.id === id);
+      if (i >= 0) plans.splice(i, 1);
+    },
   };
 }

@@ -41,7 +41,7 @@ export function PlaceholderThumb({ id, label }: { id: string; label: string }) {
   );
 }
 
-export default function Thumb({ post, className = '' }: { post: PostLatest; className?: string }) {
+export default function Thumb({ post, className = '', badge = true }: { post: PostLatest; className?: string; badge?: boolean }) {
   const [broken, setBroken] = useState(false);
   const src = post.thumbnail_url || post.media_url;
   const fmt = formatOf(post);
@@ -52,10 +52,10 @@ export default function Thumb({ post, className = '' }: { post: PostLatest; clas
       ) : (
         <PlaceholderThumb id={post.id} label={topicLabel(post.topic)} />
       )}
-      {fmt === 'REELS' && (
+      {badge && fmt === 'REELS' && (
         <span className="absolute right-1.5 top-1.5 rounded-full bg-ink/80 px-2 py-0.5 text-[10px] font-semibold text-brand-yellow">Reels</span>
       )}
-      {fmt === 'CAROUSEL' && (
+      {badge && fmt === 'CAROUSEL' && (
         <span className="absolute right-1.5 top-1.5 rounded-full bg-ink/80 px-2 py-0.5 text-[10px] font-semibold text-cream">Карусел</span>
       )}
     </div>

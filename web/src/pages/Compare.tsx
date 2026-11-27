@@ -3,17 +3,20 @@ import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis
 import { axisProps, CHART, tooltipStyle } from '../components/chartKit';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
 import { api } from '../data';
-import { fmtInt, fmtPct } from '../lib/format';
+import { fmtDec, fmtInt, fmtPct } from '../lib/format';
 import { WEEKDAYS } from '../lib/labels';
 import { DIMENSION_LABELS, groupBy, heatmap, settled, type Dimension, type Group } from '../lib/stats';
 import { useAsync } from '../lib/useAsync';
 
-type MetricKey = 'share_rate' | 'save_rate' | 'engagement_rate' | 'reach';
+type MetricKey = 'share_rate' | 'save_rate' | 'engagement_rate' | 'reach' | 'rentals' | 'inquiries' | 'signups';
 const METRICS: Array<{ key: MetricKey; label: string }> = [
   { key: 'share_rate', label: 'Споделяния / обхват' },
   { key: 'save_rate', label: 'Запазвания / обхват' },
   { key: 'engagement_rate', label: 'Ангажираност (ER)' },
   { key: 'reach', label: 'Обхват' },
+  { key: 'rentals', label: 'Наеми (средно на публикация)' },
+  { key: 'inquiries', label: 'Запитвания (средно на публикация)' },
+  { key: 'signups', label: 'Регистрации (средно на публикация)' },
 ];
 const DIMS = Object.keys(DIMENSION_LABELS) as Dimension[];
 
@@ -29,8 +32,9 @@ export default function Compare() {
   if (q.loading) return <Loading />;
   if (q.error) return <ErrorBox message={q.error} onRetry={q.reload} />;
 
-  const isPct = metric !== 'reach';
-  const fmtMetric = (v: number | null | undefined) => (isPct ? fmtPct(v) : fmtInt(v));
+  const isPct = !['reach', 'rentals', 'inquiries', 'signups'].includes(metric);
+  const isCount = ['rentals', 'inquiries', 'signups'].includes(metric);
+  const fmtMetric = (v: number | null | undefined) => (isPct ? fmtPct(v) : isCount ? fmtDec(v) : fmtInt(v));
   const best = groups.filter((g) => g.count >= 3 && g[metric] != null).sort((a, b) => (b[metric] ?? 0) - (a[metric] ?? 0))[0];
   const chartData = groups.map((g) => ({ name: g.key, value: g[metric] ?? 0, count: g.count }));
 
@@ -71,7 +75,7 @@ export default function Compare() {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartData} layout="vertical" margin={{ left: 8, right: 16 }}>
                   <CartesianGrid stroke={CHART.grid} horizontal={false} />
-                  <XAxis type="number" {...axisProps} tickFormatter={(v) => (isPct ? fmtPct(v) : fmtInt(v))} />
+                  <XAxis type="number" {...axisProps} tickFormatter={(v) => fmtMetric(v)} />
                   <YAxis type="category" dataKey="name" {...axisProps} width={112} interval={0} />
                   <Tooltip {...tooltipStyle} cursor={{ fill: 'rgba(234,228,218,0.06)' }}
                     formatter={(v, _n, item) => [fmtMetric(Number(v)), `${(item.payload as { count: number }).count} публ.`]} />
@@ -96,7 +100,7 @@ export default function Compare() {
 function GroupTable({ groups }: { groups: Group[] }) {
   return (
     <div className="panel overflow-x-auto !p-0">
-      <table className="w-full min-w-[420px] text-sm">
+      <table className="w-full min-w-[640px] text-sm">
         <thead>
           <tr className="border-b border-cream/10 text-left text-xs uppercase tracking-wider text-cream-dim">
             <th className="p-3 font-semibold">Група</th>
@@ -105,6 +109,9 @@ function GroupTable({ groups }: { groups: Group[] }) {
             <th className="p-3 text-right font-semibold">ER</th>
             <th className="p-3 text-right font-semibold">Запазв.</th>
             <th className="p-3 text-right font-semibold">Спод.</th>
+            <th className="p-3 text-right font-semibold">Наеми</th>
+            <th className="p-3 text-right font-semibold">Запитв.</th>
+            <th className="p-3 text-right font-semibold">Регистр.</th>
           </tr>
         </thead>
         <tbody>
@@ -116,6 +123,9 @@ function GroupTable({ groups }: { groups: Group[] }) {
               <td className="tabular p-3 text-right">{fmtPct(g.engagement_rate)}</td>
               <td className="tabular p-3 text-right">{fmtPct(g.save_rate)}</td>
               <td className="tabular p-3 text-right">{fmtPct(g.share_rate)}</td>
+              <td className="tabular p-3 text-right">{fmtDec(g.rentals)}</td>
+              <td className="tabular p-3 text-right">{fmtDec(g.inquiries)}</td>
+              <td className="tabular p-3 text-right">{fmtDec(g.signups)}</td>
             </tr>
           ))}
         </tbody>

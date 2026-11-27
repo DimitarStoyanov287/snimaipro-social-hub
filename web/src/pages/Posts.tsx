@@ -4,12 +4,12 @@ import Icon from '../components/Icon';
 import Thumb from '../components/Thumb';
 import { Empty, ErrorBox, Loading, PageHeader, Segmented } from '../components/ui';
 import { api } from '../data';
-import { fmtInt, fmtPct, fmtShortDate } from '../lib/format';
+import { DASH, fmtInt, fmtPct, fmtShortDate } from '../lib/format';
 import { formatLabel, formatOf, HOOKS, hookLabel, TOPICS, topicLabel } from '../lib/labels';
 import { useAsync } from '../lib/useAsync';
-import type { PostLatest } from '../types/db';
+import type { PostOverview } from '../types/db';
 
-type SortKey = 'posted_at' | 'reach' | 'views' | 'engagement_rate' | 'save_rate' | 'share_rate';
+type SortKey = 'posted_at' | 'reach' | 'views' | 'engagement_rate' | 'save_rate' | 'share_rate' | 'rentals' | 'inquiries' | 'signups';
 const SORTS: Array<{ key: SortKey; label: string }> = [
   { key: 'posted_at', label: 'Дата' },
   { key: 'reach', label: 'Обхват' },
@@ -17,6 +17,9 @@ const SORTS: Array<{ key: SortKey; label: string }> = [
   { key: 'engagement_rate', label: 'ER' },
   { key: 'save_rate', label: 'Запазвания' },
   { key: 'share_rate', label: 'Споделяния' },
+  { key: 'rentals', label: 'Наеми' },
+  { key: 'inquiries', label: 'Запитвания' },
+  { key: 'signups', label: 'Регистрации' },
 ];
 
 export function FreshBadge() {
@@ -127,7 +130,7 @@ export default function Posts() {
         </ul>
       ) : (
         <div className="panel overflow-x-auto p-0">
-          <table className="w-full min-w-[860px] text-left text-sm">
+          <table className="w-full min-w-[1080px] text-left text-sm">
             <thead>
               <tr className="border-b border-cream/10 text-xs uppercase tracking-wider text-cream-dim">
                 <th className="p-3 font-semibold">Публикация</th>
@@ -140,6 +143,9 @@ export default function Posts() {
                 <Th k="engagement_rate" label="ER" {...{ sort, dir, clickSort }} right />
                 <Th k="save_rate" label="Запазв." {...{ sort, dir, clickSort }} right />
                 <Th k="share_rate" label="Споделяне" {...{ sort, dir, clickSort }} right />
+                <Th k="rentals" label="Наеми" {...{ sort, dir, clickSort }} right />
+                <Th k="inquiries" label="Запитв." {...{ sort, dir, clickSort }} right />
+                <Th k="signups" label="Регистр." {...{ sort, dir, clickSort }} right />
               </tr>
             </thead>
             <tbody>
@@ -163,6 +169,9 @@ export default function Posts() {
                   <td className="tabular p-3 text-right">{fmtPct(p.engagement_rate)}</td>
                   <td className="tabular p-3 text-right">{fmtPct(p.save_rate)}</td>
                   <td className="tabular p-3 text-right">{fmtPct(p.share_rate)}</td>
+                  <ResultCell n={p.rentals} />
+                  <ResultCell n={p.inquiries} />
+                  <ResultCell n={p.signups} />
                 </tr>
               ))}
             </tbody>
@@ -200,7 +209,23 @@ function Select({ label, value, onChange, options }: {
   );
 }
 
-function GridCard({ p }: { p: PostLatest }) {
+function ResultCell({ n }: { n: number }) {
+  return <td className={`tabular p-3 text-right ${n > 0 ? 'font-semibold text-brand-yellow' : 'text-cream-mute'}`}>{n > 0 ? fmtInt(n) : DASH}</td>;
+}
+
+export function ResultBadges({ p }: { p: PostOverview }) {
+  if (p.rentals + p.inquiries + p.signups === 0) return null;
+  const items: Array<[string, number]> = [['наема', p.rentals], ['запитв.', p.inquiries], ['регистр.', p.signups]];
+  return (
+    <ul className="flex flex-wrap gap-1" aria-label="Резултати">
+      {items.filter(([, n]) => n > 0).map(([l, n]) => (
+        <li key={l} className="tabular rounded-full bg-brand-yellow/15 px-2 py-0.5 text-[11px] font-semibold text-brand-yellow ring-1 ring-brand-yellow/30">{fmtInt(n)} {l}</li>
+      ))}
+    </ul>
+  );
+}
+
+function GridCard({ p }: { p: PostOverview }) {
   return (
     <li className="group overflow-hidden rounded-2xl border border-cream/10 bg-ink-700/80 transition hover:-translate-y-0.5 hover:border-brand-yellow/60">
       <Link to={`/posts/${p.id}`} className="block">
@@ -219,6 +244,7 @@ function GridCard({ p }: { p: PostLatest }) {
             <Stat l="Запазв." v={fmtPct(p.save_rate)} />
             <Stat l="Спод." v={fmtPct(p.share_rate)} />
           </dl>
+          <ResultBadges p={p} />
         </div>
       </Link>
     </li>

@@ -1,4 +1,5 @@
-import type { PostLatest } from '../types/db';
+import type { PostOverview } from '../types/db';
+type PostLatest = PostOverview;
 import { sofiaParts } from './format';
 import { formatLabel, hookLabel, topicLabel, WEEKDAYS_LONG } from './labels';
 
@@ -18,6 +19,9 @@ export interface Averages {
   share_rate: number | null;
   comment_rate: number | null;
   follow_rate: number | null;
+  rentals: number | null;
+  inquiries: number | null;
+  signups: number | null;
   count: number;
 }
 
@@ -30,6 +34,9 @@ export function averages(posts: PostLatest[]): Averages {
     share_rate: avg(posts.map((p) => p.share_rate)),
     comment_rate: avg(posts.map((p) => p.comment_rate)),
     follow_rate: avg(posts.map((p) => p.follow_rate)),
+    rentals: avg(posts.map((p) => p.rentals)),
+    inquiries: avg(posts.map((p) => p.inquiries)),
+    signups: avg(posts.map((p) => p.signups)),
     count: posts.length,
   };
 }
