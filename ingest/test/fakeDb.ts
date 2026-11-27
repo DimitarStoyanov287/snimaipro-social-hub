@@ -23,8 +23,10 @@ export class FakeDb {
     let payload: any;
     let opts: any;
     let filters: [string, unknown][] = [];
+    const preds: ((r: Row) => boolean)[] = [];
+    let orderBy: { col: string; asc: boolean } | null = null;
     let head = false;
-    const matches = (r: Row) => filters.every(([k, v]) => r[k] === v);
+    const matches = (r: Row) => filters.every(([k, v]) => r[k] === v) && preds.every((f) => f(r));
 
     const exec = (mode: 'many' | 'single' | 'maybe') => {
       if (self.failTables.has(table)) return { data: null, error: { message: `${table} is down` } };
@@ -50,6 +52,10 @@ export class FakeDb {
         return { data: null, error: null };
       }
       const found = rows.filter(matches);
+      if (orderBy) {
+        const { col, asc } = orderBy;
+        found.sort((a, b) => (a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : 0) * (asc ? 1 : -1));
+      }
       if (head) return { data: null, count: found.length, error: null };
       if (mode === 'maybe') return { data: found[0] ?? null, error: null };
       if (mode === 'single') return { data: found[0] ?? null, error: found[0] ? null : { message: 'no row' } };
@@ -65,6 +71,16 @@ export class FakeDb {
       update(p: any) { op = 'update'; payload = p; return b; },
       upsert(p: any, o?: any) { op = 'upsert'; payload = p; opts = o; return b; },
       eq(k: string, v: unknown) { filters.push([k, v]); return b; },
+      in(k: string, vals: unknown[]) { preds.push((r) => vals.includes(r[k])); return b; },
+      is(k: string, v: unknown) { preds.push((r) => (r[k] ?? null) === v); return b; },
+      not(k: string, op: string, v: unknown) {
+        if (op !== 'is') throw new Error('fakeDb: only not(col, "is", v)');
+        preds.push((r) => (r[k] ?? null) !== v);
+        return b;
+      },
+      gte(k: string, v: any) { preds.push((r) => Date.parse(r[k]) >= Date.parse(v)); return b; },
+      lte(k: string, v: any) { preds.push((r) => Date.parse(r[k]) <= Date.parse(v)); return b; },
+      order(col: string, o?: { ascending?: boolean }) { orderBy = { col, asc: o?.ascending !== false }; return b; },
       single: () => Promise.resolve(exec('single')),
       maybeSingle: () => Promise.resolve(exec('maybe')),
       then: (res: any, rej: any) => Promise.resolve(exec('many')).then(res, rej),

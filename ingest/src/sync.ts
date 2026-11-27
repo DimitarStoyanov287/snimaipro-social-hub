@@ -3,6 +3,7 @@ import { addDays, lastDays, sofiaDate, sofiaDayStart } from './dates.js';
 import { parseHashtags } from './hashtags.js';
 import { IgApiError, type IgClient, type IgMedia } from './instagram.js';
 import { toAccountDailyColumns, toPostMetricColumns, type InsightValues } from './metrics.js';
+import { autoLinkPlannedPosts } from './link.js';
 import { errorMessage } from './redact.js';
 
 export const RECENT_DAYS = 60;
@@ -77,6 +78,12 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
     await syncProfile(db, ig, now);
     postsSynced = await syncPosts(db, ig, now, deps.fullSync ?? false, warnings, log);
     await syncAccountDaily(db, ig, now, warnings, log);
+    try {
+      const linked = await autoLinkPlannedPosts(db, warnings);
+      log(`Auto-linked ${linked} planned posts`);
+    } catch (e) {
+      warnings.push(`auto-link failed: ${errorMessage(e)}`);
+    }
 
     const message = warnings.length ? `ok with ${warnings.length} warning(s): ${warnings.slice(0, 5).join(' | ')}` : 'ok';
     await finishRun(db, runId, 'ok', postsSynced, message);
