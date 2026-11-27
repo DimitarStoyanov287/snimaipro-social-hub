@@ -63,3 +63,26 @@ so it can be previewed without a backend.
 Yellow `#F2C314`, black `#1A1A14`, cream `#EAE4DA`, red `#C63F3E`, orange `#ED773C`,
 green `#245E55`, pink `#EAA7C7`. Headings serif (Bodoni-like, e.g. "Bodoni Moda"),
 body clean sans (e.g. "Inter" as Garet stand-in). UI language Bulgarian. Never use em dashes in UI copy. Currency €.
+
+## v2: planner, results, followers (contract: `supabase/migrations/0002_planner_results.sql`)
+
+Decisions: plan only (no auto-publish to Instagram); manual results are rentals, inquiries, sign-ups (no €).
+
+### Data
+- `post_results`: manual log entries per post (rentals, inquiries, signups, note, entry_date). Many entries per post, summed in `post_results_totals`.
+- `post_overview` view = `post_latest` + summed results. Lists, rankings and Compare read from it.
+- `planned_posts`: planner items. `planned_for` null = backlog idea. Status flow idea > draft > ready > scheduled > published (or cancelled). `linked_post_id` ties a plan to the real Instagram post (unique).
+- Team (allowed_users) has full CRUD on both tables via RLS.
+
+### Auto-link (ingest)
+After posts are upserted, every plan with status `ready` or `scheduled`, no `linked_post_id`, and a `planned_for` within 36 hours of a post's `posted_at` and the same format gets linked to the closest such post and set to `published`. Format mapping: REELS -> REELS; FEED + CAROUSEL_ALBUM -> CAROUSEL; FEED + IMAGE/VIDEO -> IMAGE; STORY -> STORY. A post already linked to a plan is skipped. Manual link/unlink is also possible in the UI.
+
+### Followers vs posts
+- Daily follower gain from `account_daily.follower_gain`, total from `account_snapshots.followers_count`.
+- Attributed followers for a post = follower gain on the post's Sofia day + the next day, split evenly between posts published in the same window. Shown next to the post's own `follows` metric (FEED only, from Instagram).
+
+### Web (new / changed)
+1. **Планер** (`/planner`): month calendar + week view + backlog column; drag a card to another day; board view by status; editor drawer (title, format, status, date+time Sofia, topic, hook type, hook, caption, script, notes, owner, link to existing post). Filters by format/status/owner.
+2. **Последователи** (`/followers`): daily follower gain bars with post markers on the dates; total followers line; table of posts ranked by attributed followers and by `follows`.
+3. **Резултати**: on Post detail a panel to add/edit/delete result entries and totals. Posts table and Overview show rentals, inquiries, sign-ups; Overview gets "top posts by rentals".
+4. Compare gets the three result metrics as selectable measures.
