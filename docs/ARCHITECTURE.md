@@ -86,3 +86,35 @@ After posts are upserted, every plan with status `ready` or `scheduled`, no `lin
 2. **Последователи** (`/followers`): daily follower gain bars with post markers on the dates; total followers line; table of posts ranked by attributed followers and by `follows`.
 3. **Резултати**: on Post detail a panel to add/edit/delete result entries and totals. Posts table and Overview show rentals, inquiries, sign-ups; Overview gets "top posts by rentals".
 4. Compare gets the three result metrics as selectable measures.
+
+## v3: Монтажна работилница (contract: `supabase/migrations/0003_montage.sql`)
+
+Goal: cut the two slowest parts of editing (subtitles, picking the right take) for a team that edits in
+**DaVinci Resolve**, shoots on **phones and cameras** (no multicam, no separate audio), and mostly records talking.
+
+### Flow
+1. Team drops raw clips into a Google Drive folder shared (Viewer) with the worker's Google service account.
+2. In the Hub ("Монтаж" page) they create a job: title, Drive folder link, optional plan (script prefilled from `planned_posts.script`), script text, optional timeline fps. Row inserted with status `queued`.
+3. Worker (`worker/`, Python 3.11, GitHub Actions `montage.yml`, cron every 15 min + manual) claims the oldest queued job (`update ... set status='processing' where id=? and status='queued'`), then per clip: download from Drive (one at a time, delete after), ffprobe metadata, extract 16 kHz mono WAV, transcribe with **faster-whisper large-v3-turbo int8 on CPU**, language from job, `word_timestamps=True`, VAD on. Writes `edit_clips`, `edit_segments`; updates `progress` and `message` as it goes.
+4. If the job has a script: split into lines (`script_lines`), find candidate takes per line, score, rank, mark rank 1 as `chosen`. Without a script: no takes.
+5. Status `done` (or `error` with a readable message). The Drive file is never modified; nothing is written back to Drive.
+6. Web app shows takes per line, lets the team switch `chosen`, and **generates FCPXML and SRT in the browser** from DB rows (instant, no re-run).
+
+### Script splitting
+Split on blank lines and sentence ends (`.`, `!`, `?`, `…`) while keeping abbreviations together; a line longer than 25 words splits at the nearest comma. Trim, drop empties. Store in `script_lines`.
+
+### Take finding and scoring (worker)
+- Normalise text: lowercase, `ё`->`е`, strip punctuation, collapse spaces; numbers stay as said.
+- Candidate span = contiguous run of words (from all segments of a clip, across segment boundaries) whose length is 60% to 160% of the line's word count; similarity = `rapidfuzz.fuzz.ratio` on normalised strings / 100. Keep local maxima, merge overlapping spans (keep best), threshold 0.55.
+- Fillers (Bulgarian): `ъъ, ъ, ммм, ам, ами, значи, демек, такова, нали` when standalone. Restarts: a word or 2-word run repeated back to back, or the take's first 1-3 words appearing again within the first 40% of the take.
+- `score = 0.60*similarity + 0.15*(1 - min(fillers,4)/4) + 0.10*(1 - min(restarts,3)/3) + 0.10*recency + 0.05*pace`, where recency = rank of the take's recording order among this line's candidates mapped to 0..1 (later = higher), pace = 1 if 2.0 <= words_per_sec <= 3.8 else 0.5.
+- Keep top 5 per line by score, `rank` 1..5, rank 1 `chosen`.
+
+### Timeline export (web, `web/src/lib/montage/`)
+- **FCPXML 1.9** (`<fcpxml version="1.9">`): one `<format>` for the timeline (fps from job, else most common clip fps rounded to 23.976/24/25/29.97/30/50/59.94/60, size 1080x1920), one `<asset>` per used clip with `<media-rep kind="original-media" src="file:///{name}"/>` (DaVinci relinks by name), `<library><event><project><sequence><spine>` with `<asset-clip>` per chosen take in line order. All times rational `N/Ds` snapped to timeline frames; take in/out padded by 0.12 s handles clamped to clip bounds; `start` honours source timecode if present. Markers on each clip with the script line text.
+- **No-script / all-clips timeline**: every clip in sort order, a marker at each segment start with its text.
+- **SRT** for the cut timeline built from the chosen takes' words: max 2 lines, 42 chars per line, 1 to 6 s per cue, split at punctuation/pauses > 0.4 s, timings shifted to timeline positions. Plus per-clip SRT and a plain transcript `.txt`.
+- Downloads named `{job title}_timeline.fcpxml`, `{job title}.srt`, etc. A short in-app guide: put the downloaded clips in one folder, DaVinci > File > Import > Timeline > pick the .fcpxml, relink to that folder; subtitles: drag the .srt onto the timeline.
+
+### Privacy
+Repo is public: worker logs only counts and timings, never transcript text, file names or script. No GitHub artifacts. Secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`.
