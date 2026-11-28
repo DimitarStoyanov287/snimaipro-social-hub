@@ -155,3 +155,54 @@ Notes: Bulgarian text; timings are relative to Whisper word timestamps (that is 
 
 ### Fonts
 Helvetica Neue is licensed: never committed. Team uploads `HelveticaNeueHeavy.otf` and `HelveticaNeueMediumItalic.otf` once in the Hub (Монтаж > Шрифтове) to the private `brand-fonts` bucket; the web loads them via signed URLs with the `FontFace` API before rendering. If missing, export is blocked with a clear message and a link to upload.
+
+## v4 stage 1: Variants with previews (contract: `supabase/migrations/0005_variants.sql`)
+
+Direction: the team wants to finish Reels **inside the Hub, without DaVinci**. Stage 1 = automatic
+variants of a processed job, each rendered as a **540x960 preview MP4 with burned-in styled captions**,
+watched side by side in the Hub. Later stages: editor + full-quality final render to Drive "готови"
+(stage 2), visual scoring + B-roll (3), music, LUT (.cube), zooms, idea-to-shot-list (4).
+
+### Variant rules (pure TS, `web/src/lib/montage/variants.ts`, used by the renderer and the web)
+Only for jobs with a script and at least one line with a take. Items use each line's **chosen** take
+(fallback rank 1); lines without a take are skipped.
+- `main` "Основен": all lines in script order.
+- `short` "Кратък": start from main; while total > 30 s, drop the line with the lowest score, never
+  dropping the first or the last line; skipped if main is already <= 30 s.
+- `hook` "Друг hook": the line with the strongest hook moved to the front: a line ending in `?` wins,
+  else the highest scoring line among lines 2..n; rest in order. Skipped if fewer than 3 lines or if
+  the result equals main.
+- `alt` "Други дублове": rank-2 take per line where one exists (only on request from the web).
+- `custom`: created by the web from the current choices ("Направи вариант от избора").
+Duration = sum of (out_s - in_s + 2 * handle) per item. All default variants use the job's caption style.
+
+### Renderer (`render/`, Node 22 + TypeScript via tsx, runs in `montage.yml` after the Python worker)
+1. If a job is `done`, has a script and has no variants yet: create the default variants (status queued).
+2. Claim queued variants one by one (`update ... set status='rendering' where id=? and status='queued'`).
+3. Load job, clips, segments (for word timings), takes. Build cut plan + caption cues with the
+   **same TS modules as the web export** (`web/src/lib/montage/*`), so previews match the FCPXML/SRT.
+4. Download only the needed clips from Drive (googleapis with Application Default Credentials from the
+   keyless auth step, or the JSON key if set), one at a time into a temp dir, reused across variants of a job.
+5. Captions: render the PNGs with the same `captionRender` code on `@napi-rs/canvas`, fonts downloaded
+   from the `brand-fonts` bucket with the service role. Missing fonts = variant `error` with a clear message.
+   Build one transparent caption track with the ffmpeg concat demuxer (stills with durations, blanks
+   between cues, style B animation frames as 1-frame entries) and overlay it once.
+6. ffmpeg: per item trim with handles (accurate seek), scale + centre-crop to 540x960 (cover), timeline
+   fps, concat video and audio, overlay captions, `loudnorm=I=-14:TP=-1.5:LRA=11`, H.264 CRF 28
+   `-preset veryfast`, AAC 96k, `+faststart`. Target < 15 MB per minute.
+7. Upload to bucket `previews` at `{job_id}/{variant_id}.mp4` (upsert), set `preview_path`,
+   `preview_expires_at = now() + 7 days`, `duration_s`, status `ready`. Progress updates along the way.
+8. Housekeeping each run: delete preview objects past `preview_expires_at` and null their path.
+Logs: counts and timings only, never transcript text, file names or script.
+
+### Web
+Job page gets a **Варианти** section: up to 3 phone-sized players side by side (stack on mobile) with
+name, duration, status/progress, "Избери" (sets `selected`, one per job), and actions:
+"Направи вариант от избора" (custom from current chosen takes), "Варианти с други дублове" (alt),
+"Изтрий". Players use signed URLs (1 hour). Expired previews show "Прегледът е изтекъл" + "Рендерирай пак"
+(re-queue). Polls every 10 s while anything is queued/rendering.
+
+### Workflow
+`montage.yml` cron becomes every 5 minutes; the cheap pre-check counts queued jobs **or** queued variants
+(and stale ones). Renderer runs after the worker in the same job: `npm ci` in `render/`, then
+`npx tsx render/main.ts`. A variant stuck in `rendering` for over 2 hours is re-queued.
