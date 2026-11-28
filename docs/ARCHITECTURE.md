@@ -121,3 +121,37 @@ Every line break starts a new line. Also split on sentence ends (`.`, `!`, `?`, 
 
 ### Privacy
 Repo is public: worker logs only counts and timings, never transcript text, file names or script. No GitHub artifacts. Secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`.
+
+## v3.1: Styled captions (contract: `supabase/migrations/0004_caption_styles.sql`)
+
+Measured from the team's published Reels (frame-by-frame, against Whisper word timings), then
+adapted to the team's decision: **font Helvetica Neue, colour only `#F0C808`**. Two presets, chosen
+per job (`edit_jobs.caption_style`). All sizes are for a 1080x1920 frame.
+
+| | A "Диалог" (default) | B "Влог" |
+|---|---|---|
+| Font | Helvetica Neue **Heavy** (upright) | Helvetica Neue **Medium Italic** |
+| Size | 58 px | 55 px |
+| Letter spacing | -0.01 em | -0.024 em, plus 0.9 px same-colour stroke (weight match) |
+| Colour | `#F0C808` | `#F0C808` |
+| Effects | soft shadow: rgba(0,0,0,0.62), blur 22 px, no offset, no outline | none |
+| Position | block centred horizontally, block **vertical centre at 78.3%** (y=1503) | centre at **66.7%** (y=1280) |
+| Lines | up to 2, line height 1.18 em, wrap at 900 px | always 1 line, max width 960 px |
+| Chunk | a phrase: up to 9 words / 2 lines; break at sentence end, comma, or pause > 0.4 s | 2 to 4 words (hard max 6, max ~24 chars); break at punctuation or pause > 0.3 s |
+| Text | keep `? ! ,`, drop a final `.`; keep original case | keep `? ! ,`, drop `.`; keep original case |
+| In | first word start + 0.20 s | first word start + 0.15 s |
+| Out | last word end + 0.15 s (never past next cue in) | last word end + 0.04 s |
+| Min duration | 0.7 s | 0.3 s |
+| Gap fill | gaps < 0.25 s close by extending the previous cue | gaps < 0.2 s close |
+| Animation | none (hard in, hard out) | in over 0.24 s: slides up 12 px to place, opacity 0 to 1 in first 2 frames, blur clears left to right (per character stagger, start blur 10 px). Hard out |
+
+Notes: Bulgarian text; timings are relative to Whisper word timestamps (that is what the measurement was made against). Cue times are mapped onto the cut timeline (chosen takes, with handles) and snapped to timeline frames.
+
+### Export (browser, no worker)
+- Each cue is rendered on a transparent 1080x1920 canvas as PNG (`captions/cap_0001.png`, ...). Style B also renders its entry animation as one PNG per timeline frame for the 0.24 s (`cap_0001_in_01.png` ...), followed by the static PNG for the rest of the cue.
+- Captions are added to the **cut FCPXML** as connected stills (`<video>` referencing image assets, `lane="1"`) attached to the spine clip under each cue's start; one import in DaVinci gives takes on V1 and captions on V2. A captions-only FCPXML (gap + stills) is also offered.
+- SRT export uses the same chunking and timing as the selected style.
+- Download: zip with the FCPXML(s), `captions/` folder and SRT. Guide: unzip next to the clips, import the timeline, relink to that folder.
+
+### Fonts
+Helvetica Neue is licensed: never committed. Team uploads `HelveticaNeueHeavy.otf` and `HelveticaNeueMediumItalic.otf` once in the Hub (Монтаж > Шрифтове) to the private `brand-fonts` bucket; the web loads them via signed URLs with the `FontFace` API before rendering. If missing, export is blocked with a clear message and a link to upload.
