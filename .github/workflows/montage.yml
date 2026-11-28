@@ -1,0 +1,90 @@
+name: Montage worker
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: montage
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  montage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      WHISPER_MODEL: large-v3-turbo
+    steps:
+      - name: Check required secrets
+        run: |
+          missing=""
+          for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY GOOGLE_SERVICE_ACCOUNT_JSON; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing GitHub Actions secrets:$missing. Add them under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      # Cheap gate so the 15 minute cron costs seconds when nothing is waiting (count only, no row data).
+      - name: Look for queued jobs
+        id: queue
+        run: |
+          set -euo pipefail
+          # queued jobs, plus "processing" jobs older than 6 h whose runner died (worker re-queues them)
+          cutoff=$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          range=$(curl -sS --fail-with-body --max-time 30 -I -G \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Prefer: count=exact" \
+            --data-urlencode "select=id" --data-urlencode "limit=1" \
+            --data-urlencode "or=(status.eq.queued,and(status.eq.processing,started_at.lt.${cutoff}))" \
+            "${SUPABASE_URL%/}/rest/v1/edit_jobs" \
+            | tr -d '\r' | grep -i '^content-range:' | awk '{print $2}')
+          total="${range##*/}"
+          echo "Queued jobs: ${total:-unknown}"
+          if [ "${total:-}" = "0" ]; then
+            echo "has_jobs=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_jobs=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.queue.outputs.has_jobs == 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.queue.outputs.has_jobs == 'true'
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: worker/requirements.txt
+
+      - name: Install ffmpeg
+        if: steps.queue.outputs.has_jobs == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Python dependencies
+        if: steps.queue.outputs.has_jobs == 'true'
+        run: pip install -r worker/requirements.txt
+
+      - name: Cache Whisper model
+        if: steps.queue.outputs.has_jobs == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-whisper-${{ env.WHISPER_MODEL }}-v1
+
+      - name: Tests
+        if: steps.queue.outputs.has_jobs == 'true'
+        run: python -m pytest -q worker
+
+      - name: Run worker
+        if: steps.queue.outputs.has_jobs == 'true'
+        run: python -m worker.main
