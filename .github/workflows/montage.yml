@@ -22,8 +22,9 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
       # Keyless alternative to the JSON key (repository variables, not secrets):
-      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
-      GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      # Not secret: Google only accepts GitHub OIDC tokens from this repository (attribute condition).
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/957412969627/locations/global/workloadIdentityPools/github/providers/snimai-hub' }}
+      GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || 'montage-worker@esoteric-ripple-516107-c0.iam.gserviceaccount.com' }}
       WHISPER_MODEL: large-v3-turbo
     steps:
       # Until setup is finished (secrets or the 0003 migration missing) the cron skips quietly
