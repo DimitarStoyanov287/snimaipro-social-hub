@@ -10,12 +10,18 @@ import { fmtDateTime, relativeTime } from '../lib/format';
 import { hasScript, isActiveJob, jobLines } from '../lib/montageUi';
 import { useAsync } from '../lib/useAsync';
 import { usePolled } from '../lib/usePolled';
-import type { EditJob } from '../types/db';
+import type { EditJob, EditVariant } from '../types/db';
 
 export default function Montage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const jobsQ = usePolled(() => api.getEditJobs(), [], (jobs) => jobs.some(isActiveJob), 10000);
+  const variantsQ = usePolled(() => api.getAllVariants().catch(() => [] as EditVariant[]), [], (v) => v.some((x) => x.status === 'queued' || x.status === 'rendering'), 10000);
+  const variantsByJob = useMemo(() => {
+    const m = new Map<string, EditVariant[]>();
+    for (const v of variantsQ.data ?? []) m.set(v.job_id, [...(m.get(v.job_id) ?? []), v]);
+    return m;
+  }, [variantsQ.data]);
   const plansQ = useAsync(() => api.getPlannedPosts().catch(() => []), []);
   const plans = plansQ.data ?? [];
   const planById = useMemo(() => new Map(plans.map((p) => [p.id, p])), [plans]);
@@ -64,7 +70,7 @@ export default function Montage() {
         <>
           <p className="sr-only" role="status" aria-live="polite">{jobsQ.polling ? 'Списъкът се обновява на всеки 10 секунди.' : ''}</p>
           <ul className="space-y-3" aria-label="Обработки">
-            {jobs.map((j, i) => <JobRow key={j.id} job={j} planTitle={j.plan_id ? planById.get(j.plan_id)?.title ?? null : null} delay={i * 40} />)}
+            {jobs.map((j, i) => <JobRow key={j.id} job={j} planTitle={j.plan_id ? planById.get(j.plan_id)?.title ?? null : null} variants={variantsByJob.get(j.id) ?? []} delay={i * 40} />)}
           </ul>
           {jobsQ.polling && <p className="mt-3 text-xs text-cream-mute">Списъкът се обновява сам на всеки 10 секунди.</p>}
         </>
@@ -73,7 +79,7 @@ export default function Montage() {
   );
 }
 
-function JobRow({ job, planTitle, delay }: { job: EditJob; planTitle: string | null; delay: number }) {
+function JobRow({ job, planTitle, variants, delay }: { job: EditJob; planTitle: string | null; variants: EditVariant[]; delay: number }) {
   const lines = jobLines(job).length;
   const active = isActiveJob(job);
   return (
@@ -85,6 +91,16 @@ function JobRow({ job, planTitle, delay }: { job: EditJob; planTitle: string | n
           </h2>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-cream-dim">
             <span className="tabular">{fmtDateTime(job.created_at)}</span>
+            <span aria-hidden="true">·</span>
+            {variants.length > 0 && (
+              <>
+                <span className="inline-flex items-center gap-1" data-testid="variant-hint">
+                  <Icon name="film" className="h-3.5 w-3.5 shrink-0" />
+                  {plural(variants.length, 'вариант', 'варианта')}
+                  {variants.find((x) => x.selected) && <span className="font-semibold text-brand-yellow">{`, избран: ${variants.find((x) => x.selected)!.name}`}</span>}
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span>{hasScript(job) ? `Със сценарий${lines ? `: ${plural(lines, 'ред', 'реда')}` : ''}` : 'Без сценарий'}</span>
             {planTitle && (

@@ -258,3 +258,39 @@ export interface EditJobDetail {
   segments: EditSegment[];
   takes: EditTake[];
 }
+
+// ---------- v4 stage 1: mirrors supabase/migrations/0005_variants.sql ----------
+
+export type VariantKind = 'main' | 'short' | 'hook' | 'alt' | 'custom';
+export type VariantStatus = 'queued' | 'rendering' | 'ready' | 'error';
+
+/** One entry of edit_variants.items: clip times of the take, before handles. */
+export interface VariantItem {
+  line_idx: number;
+  take_id: number;
+  clip_id: number;
+  in_s: number;
+  out_s: number;
+}
+
+/** Table public.edit_variants. */
+export interface EditVariant {
+  id: string;
+  job_id: string;
+  kind: VariantKind;
+  name: string;
+  caption_style: CaptionStyleId;
+  items: VariantItem[];
+  duration_s: number | null;
+  status: VariantStatus;
+  progress: number; // 0..100
+  message: string | null;
+  preview_path: string | null; // object path in the 'previews' bucket
+  preview_expires_at: string | null;
+  selected: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type EditVariantInput = Pick<EditVariant, 'job_id' | 'kind' | 'name' | 'caption_style' | 'items' | 'duration_s'>;

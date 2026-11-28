@@ -9,3 +9,4 @@ export * from './script';
 export * from './srt';
 export * from './text';
 export * from './timecode';
+export * from './variants';

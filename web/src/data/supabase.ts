@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
-  CaptionStyleId, EditClip, EditJob, EditJobDetail, EditJobInput, EditSegment, EditTake,
+  CaptionStyleId, EditClip, EditJob, EditJobDetail, EditJobInput, EditSegment, EditTake, EditVariant, EditVariantInput,
   AccountDaily, AccountSnapshot, IngestRun, PlannedPost, PlannedPostInput, PlannedPostPatch, PostLatest,
   PostMetric, PostOverview, PostResult, PostResultInput, PostResultPatch,
 } from '../types/db';
@@ -30,6 +30,13 @@ const asSegment = (r: EditSegment): EditSegment => ({
 const asTake = (r: EditTake): EditTake => ({
   ...r, start_s: num(r.start_s), end_s: num(r.end_s), similarity: num(r.similarity), score: num(r.score), words_per_sec: numOrNull(r.words_per_sec),
 });
+
+const asVariant = (r: EditVariant): EditVariant => ({
+  ...r, caption_style: r.caption_style === 'B' ? 'B' : 'A', items: Array.isArray(r.items) ? r.items : [],
+  duration_s: numOrNull(r.duration_s), progress: num(r.progress),
+});
+const VARIANT_HINT = 'Вариантите още не са включени в базата данни (липсва миграция 0005).';
+const isMissingTable = (e: DbError | null) => !!e && (e.code === '42P01' || e.code === 'PGRST205');
 
 const MIGRATION_HINT = 'Монтажът още не е включен в базата данни (липсва миграция 0003).';
 
@@ -193,6 +200,48 @@ export function createSupabaseApi(sb: SupabaseClient): DataApi {
         .update({ status: 'queued', progress: 0, message: null, started_at: null, finished_at: null })
         .eq('id', id).select('*').single();
       return asJob(check<EditJob>(res as never));
+    },
+
+    async getVariants(jobId) {
+      const res = await sb.from('edit_variants').select('*').eq('job_id', jobId).order('created_at').order('id');
+      if (isMissingTable(res.error)) throw new Error(VARIANT_HINT);
+      return (check<EditVariant[]>(res as never) ?? []).map(asVariant);
+    },
+    async getAllVariants() {
+      const res = await sb.from('edit_variants')
+        .select('id,job_id,kind,name,status,selected,created_at').order('created_at').limit(2000);
+      // Before migration 0005 the job list simply has no variant hints.
+      if (isMissingTable(res.error)) return [];
+      return (check<EditVariant[]>(res as never) ?? []).map((r) => asVariant({ ...r, items: [] } as EditVariant));
+    },
+    async createVariant(input: EditVariantInput) {
+      const res = await sb.from('edit_variants').insert(input).select('*').single();
+      if (isMissingTable(res.error)) throw new Error(VARIANT_HINT);
+      return asVariant(check<EditVariant>(res as never));
+    },
+    async selectVariant(jobId, variantId) {
+      // The partial unique index allows one selected variant per job, so unset first, then set.
+      const off = await sb.from('edit_variants').update({ selected: false }).eq('job_id', jobId).eq('selected', true);
+      check(off as never);
+      const on = await sb.from('edit_variants').update({ selected: true }).eq('id', variantId).eq('job_id', jobId).select('id');
+      const rows = check<Array<{ id: string }>>(on as never);
+      if (!rows || rows.length === 0) throw new Error('Вариантът не е намерен.');
+    },
+    async deleteVariant(id) {
+      const res = await sb.from('edit_variants').delete().eq('id', id).select('id');
+      check(res as never);
+    },
+    async requeueVariant(id) {
+      const res = await sb.from('edit_variants')
+        .update({ status: 'queued', progress: 0, message: null }).eq('id', id).select('*').single();
+      return asVariant(check<EditVariant>(res as never));
+    },
+    async getPreviewUrl(path) {
+      const res = await sb.storage.from('previews').createSignedUrl(path, 3600);
+      if (res.error || !res.data?.signedUrl) {
+        throw new Error(/not found/i.test(res.error?.message ?? '') ? 'Прегледът е изтекъл.' : res.error?.message ?? 'Прегледът не се зарежда.');
+      }
+      return res.data.signedUrl;
     },
   };
 }

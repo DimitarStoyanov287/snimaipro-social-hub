@@ -1,5 +1,5 @@
 import type {
-  CaptionStyleId, EditJob, EditJobDetail, EditJobInput,
+  CaptionStyleId, EditJob, EditJobDetail, EditJobInput, EditVariant, EditVariantInput,
   AccountDaily, AccountSnapshot, IngestRun, PlannedPost, PlannedPostInput, PlannedPostPatch, PostMetric,
   PostOverview, PostResult, PostResultInput, PostResultPatch, PostTagPatch,
 } from '../types/db';
@@ -50,4 +50,19 @@ export interface DataApi {
   deleteEditJob(id: string): Promise<void>;
   /** Run the job again: removes clips, transcripts and takes, status back to queued. */
   requeueEditJob(id: string): Promise<EditJob>;
+
+  // ----- variants (v4 stage 1) -----
+  /** Variants of one job, oldest first. */
+  getVariants(jobId: string): Promise<EditVariant[]>;
+  /** Variants of all jobs (used for the hint on the job list). */
+  getAllVariants(): Promise<EditVariant[]>;
+  /** New variant (custom or alt), status queued. */
+  createVariant(input: EditVariantInput): Promise<EditVariant>;
+  /** One variant per job is selected: others are unset first (partial unique index), then this one is set. */
+  selectVariant(jobId: string, variantId: string): Promise<void>;
+  deleteVariant(id: string): Promise<void>;
+  /** Back to queued with progress 0 and no message (the renderer makes a new preview). */
+  requeueVariant(id: string): Promise<EditVariant>;
+  /** Signed URL for a preview object in the private 'previews' bucket, valid for one hour. */
+  getPreviewUrl(path: string): Promise<string>;
 }

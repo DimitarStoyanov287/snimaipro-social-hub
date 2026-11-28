@@ -1,6 +1,7 @@
 // Demo data for the montage workshop (v3). Words get deterministic timings, takes are scored with the
 // same formula the worker uses (docs/ARCHITECTURE.md), so the demo looks like real output.
-import type { EditClip, EditJob, EditSegment, EditTake, EditWord } from '../types/db';
+import type { EditClip, EditJob, EditSegment, EditTake, EditVariant, EditWord, VariantItem } from '../types/db';
+import { customItems, itemsDuration } from '../components/montage/variantItems';
 import { splitScript } from '../lib/montage/script';
 import { isFiller, tokensOf } from '../lib/montage/text';
 
@@ -62,6 +63,7 @@ function countRestarts(tokens: string[]): number {
 }
 
 export interface MontageSeed {
+  variants: EditVariant[];
   jobs: EditJob[];
   clips: EditClip[];
   segments: EditSegment[];
@@ -198,5 +200,25 @@ export function buildMontageSeed(planId: string | null, now = Date.now()): Monta
       message: 'Готово: 2 клипа', created_by: 'smm@snimai.pro', created_at: ago(5 * 24 * 60), started_at: ago(5 * 24 * 60 - 12), finished_at: ago(5 * 24 * 60 - 19),
     },
   ];
-  return { jobs, clips, segments, takes };
+
+  // Demo variants of the first job: main and short ready, hook still rendering, one alt with an expired preview.
+  const mainItems = customItems(takes.filter((t) => t.job_id === JOB_A));
+  const byScore = (a: VariantItem, b: VariantItem) =>
+    (takes.find((t) => t.id === a.take_id)?.score ?? 0) - (takes.find((t) => t.id === b.take_id)?.score ?? 0);
+  const dropLowest = [...mainItems.slice(1, -1)].sort(byScore)[0];
+  const shortItems = mainItems.filter((i) => i !== dropLowest);
+  const hookItems = mainItems.length >= 3 ? [mainItems[2], ...mainItems.filter((_, i) => i !== 2)] : mainItems;
+  const mkVariant = (n: number, kind: EditVariant['kind'], name: string, items: VariantItem[], over: Partial<EditVariant>): EditVariant => ({
+    id: `b7e2d9a0-000${n}-4c1f-8d00-7a5b3c9e1f0${n}`, job_id: JOB_A, kind, name, caption_style: 'A', items,
+    duration_s: itemsDuration(items), status: 'ready', progress: 100, message: null, preview_path: null, preview_expires_at: null,
+    selected: false, created_by: 'demo@snimai.pro', created_at: ago(2 * 24 * 60 - 6 - n), updated_at: ago(2 * 24 * 60 - 6 - n), ...over,
+  });
+  const inDays = (d: number) => new Date(now + d * 86400000).toISOString();
+  const variants: EditVariant[] = [
+    mkVariant(1, 'main', 'Основен', mainItems, { duration_s: 10, preview_path: `${JOB_A}/b7e2d9a0-0001.mp4`, preview_expires_at: inDays(6), selected: true }),
+    mkVariant(2, 'short', 'Кратък', shortItems, { duration_s: 7, preview_path: `${JOB_A}/b7e2d9a0-0002.mp4`, preview_expires_at: inDays(6) }),
+    mkVariant(3, 'hook', 'Друг hook', hookItems, { duration_s: null, status: 'rendering', progress: 40, message: 'Кадри с надписи: 3 от 6' }),
+    mkVariant(4, 'alt', 'Други дублове', mainItems, { duration_s: 8, preview_path: `${JOB_A}/b7e2d9a0-0004.mp4`, preview_expires_at: inDays(-1) }),
+  ];
+  return { jobs, clips, segments, takes, variants };
 }

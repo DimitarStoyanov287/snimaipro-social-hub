@@ -5,6 +5,7 @@ import CaptionsPanel from '../components/montage/CaptionsPanel';
 import ExportPanel from '../components/montage/ExportPanel';
 import { plural, ProgressBar, StatusChip } from '../components/montage/parts';
 import ScriptView from '../components/montage/ScriptView';
+import VariantsSection from '../components/montage/VariantsSection';
 import TranscriptView from '../components/montage/TranscriptView';
 import { ErrorBox, Kpi, Loading } from '../components/ui';
 import { api } from '../data';
@@ -178,6 +179,11 @@ export default function MontageJob() {
         </div>
       )}
 
+      {job.status === 'done' && (
+        <VariantsSection
+          jobId={job.id} takes={detail.takes} scripted={scripted} captionStyle={job.caption_style} onToast={setToast}
+        />
+      )}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0">
           {hasData && scripted && (

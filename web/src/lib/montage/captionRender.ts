@@ -7,10 +7,18 @@ import type { FpsInfo } from './timecode';
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 
+/**
+ * Makes a canvas. The default uses OffscreenCanvas or a DOM canvas (browser). Node passes one backed by @napi-rs/canvas
+ * (a cast is needed there, the shapes match at runtime) and a `toPng` encoder for it.
+ */
+export type CanvasFactory = (w: number, h: number) => AnyCanvas;
+export type PngEncoder = (canvas: AnyCanvas) => Promise<Uint8Array>;
+export interface RenderEnv { createCanvas?: CanvasFactory; encodePng?: PngEncoder }
+
 /** Position inside the entry animation: which frame of how many (0 based). */
 export interface AnimPos { frame: number; frames: number }
 
-function makeCanvas(w = FRAME_W, h = FRAME_H): AnyCanvas {
+export function makeCanvas(w = FRAME_W, h = FRAME_H): AnyCanvas {
   if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
   const c = document.createElement('canvas');
   c.width = w;
@@ -19,9 +27,10 @@ function makeCanvas(w = FRAME_W, h = FRAME_H): AnyCanvas {
 }
 
 /** Per character blur on a full frame canvas is very slow, so animated text is drawn on a band and copied. */
-let scratch: AnyCanvas | null = null;
-function scratchBand(h: number): { canvas: AnyCanvas; ctx: Ctx } {
-  if (!scratch || scratch.height < h) scratch = makeCanvas(FRAME_W, h);
+const scratches = new WeakMap<CanvasFactory, AnyCanvas>();
+function scratchBand(h: number, create: CanvasFactory): { canvas: AnyCanvas; ctx: Ctx } {
+  let scratch = scratches.get(create);
+  if (!scratch || scratch.height < h) { scratch = create(FRAME_W, h); scratches.set(create, scratch); }
   const ctx = scratch.getContext('2d') as Ctx;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, scratch.width, scratch.height);
@@ -69,7 +78,7 @@ export function layoutText(ctx: Ctx, style: CaptionStyle, text: string): Layout 
 }
 
 /** Draw one cue onto a context (already cleared). Exposed for tests and previews. */
-export function drawCue(target: Ctx, style: CaptionStyle, text: string, anim?: AnimPos): void {
+export function drawCue(target: Ctx, style: CaptionStyle, text: string, anim?: AnimPos, createCanvas: CanvasFactory = makeCanvas): void {
   const lay = layoutText(target, style, text);
   const { size, spacing, lines } = lay;
   const a = style.animation;
@@ -90,7 +99,7 @@ export function drawCue(target: Ctx, style: CaptionStyle, text: string, anim?: A
   const pad = Math.ceil(size * 0.9 + (style.animation?.blurPx ?? 0) * 3);
   const top = Math.max(0, Math.floor(y0 - lh / 2 - pad));
   const bandH = Math.min(FRAME_H - top, Math.ceil((lines.length - 1) * lh + lh + 2 * pad));
-  const band = canBlur ? scratchBand(bandH) : null;
+  const band = canBlur ? scratchBand(bandH, createCanvas) : null;
   const ctx: Ctx = band ? band.ctx : target;
   if (band) ctx.translate(0, -top);
 
@@ -134,15 +143,31 @@ export function drawCue(target: Ctx, style: CaptionStyle, text: string, anim?: A
 
 /** Reusable renderer: one canvas, cleared between frames. */
 export class CaptionRenderer {
-  private canvas = makeCanvas();
-  private ctx = this.canvas.getContext('2d') as Ctx;
+  private createCanvas: CanvasFactory;
+  private canvas: AnyCanvas;
+  private ctx: Ctx;
 
-  constructor(readonly style: CaptionStyle) {}
+  constructor(readonly style: CaptionStyle, private env: RenderEnv = {}) {
+    this.createCanvas = env.createCanvas ?? makeCanvas;
+    this.canvas = this.createCanvas(FRAME_W, FRAME_H);
+    this.ctx = this.canvas.getContext('2d') as Ctx;
+  }
+
+  private draw(text: string, anim?: AnimPos): void {
+    this.ctx.clearRect(0, 0, FRAME_W, FRAME_H);
+    drawCue(this.ctx, this.style, text, anim, this.createCanvas);
+  }
 
   async render(text: string, anim?: AnimPos): Promise<Blob> {
-    this.ctx.clearRect(0, 0, FRAME_W, FRAME_H);
-    drawCue(this.ctx, this.style, text, anim);
+    this.draw(text, anim);
     return canvasToBlob(this.canvas);
+  }
+
+  /** PNG bytes (needs `encodePng` in the environment, for Node). */
+  async renderBytes(text: string, anim?: AnimPos): Promise<Uint8Array> {
+    if (!this.env.encodePng) throw new Error('encodePng is not set');
+    this.draw(text, anim);
+    return this.env.encodePng(this.canvas);
   }
 }
 

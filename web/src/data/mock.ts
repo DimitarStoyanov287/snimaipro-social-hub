@@ -1,5 +1,6 @@
 import type {
   EditJob,
+  EditVariant,
   AccountDaily, AccountSnapshot, HookType, IngestRun, PlannedPost, PostLatest, PostMetric, PostOverview, PostResult,
   PostTagPatch, Topic,
 } from '../types/db';
@@ -483,7 +484,7 @@ export function createMockApi(): DataApi {
     async deleteEditJob(id) {
       await sleep(150);
       const drop = <T extends { job_id: string }>(arr: T[]) => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i].job_id === id) arr.splice(i, 1); };
-      drop(mont.clips); drop(mont.segments); drop(mont.takes);
+      drop(mont.clips); drop(mont.segments); drop(mont.takes); drop(mont.variants);
       const i = mont.jobs.findIndex((j) => j.id === id);
       if (i >= 0) mont.jobs.splice(i, 1);
     },
@@ -495,6 +496,60 @@ export function createMockApi(): DataApi {
       drop(mont.clips); drop(mont.segments); drop(mont.takes);
       Object.assign(job, { status: 'queued', progress: 0, message: null, started_at: null, finished_at: null });
       return { ...job };
+    },
+
+    async getVariants(jobId) {
+      await sleep(100);
+      // Demo of the renderer: queued variants start after a while, rendering ones advance on every poll.
+      for (const v of mont.variants) {
+        if (v.job_id !== jobId) continue;
+        if (v.status === 'queued' && Date.now() - Date.parse(v.updated_at) > 8000) Object.assign(v, { status: 'rendering', progress: 10, message: 'Рендериране', updated_at: nowIso() });
+        else if (v.status === 'rendering') {
+          const p = Math.min(100, v.progress + 30);
+          Object.assign(v, p >= 100
+            ? { status: 'ready', progress: 100, message: null, duration_s: v.duration_s ?? 8, preview_path: `${v.job_id}/${v.id}.mp4`, preview_expires_at: new Date(Date.now() + 7 * 864e5).toISOString() }
+            : { progress: p }, { updated_at: nowIso() });
+        }
+      }
+      return mont.variants.filter((v) => v.job_id === jobId).sort((a, b) => a.created_at.localeCompare(b.created_at)).map((v) => ({ ...v, items: [...v.items] }));
+    },
+    async getAllVariants() {
+      await sleep(60);
+      return mont.variants.map((v) => ({ ...v, items: [] }));
+    },
+    async createVariant(input) {
+      await sleep(200);
+      const row: EditVariant = {
+        ...input, id: uid(), status: 'queued', progress: 0, message: null, preview_path: null, preview_expires_at: null,
+        selected: false, created_by: 'demo@snimai.pro', created_at: nowIso(), updated_at: nowIso(),
+      };
+      mont.variants.push(row);
+      return { ...row };
+    },
+    async selectVariant(jobId, variantId) {
+      await sleep(100);
+      if (!mont.variants.some((v) => v.id === variantId && v.job_id === jobId)) throw new Error('Вариантът не е намерен.');
+      for (const v of mont.variants) if (v.job_id === jobId) v.selected = v.id === variantId;
+    },
+    async deleteVariant(id) {
+      await sleep(120);
+      const i = mont.variants.findIndex((v) => v.id === id);
+      if (i >= 0) mont.variants.splice(i, 1);
+    },
+    async requeueVariant(id) {
+      await sleep(120);
+      const v = mont.variants.find((x) => x.id === id);
+      if (!v) throw new Error('Вариантът не е намерен.');
+      Object.assign(v, { status: 'queued', progress: 0, message: null, preview_path: null, preview_expires_at: null, updated_at: nowIso() });
+      return { ...v };
+    },
+    async getPreviewUrl(path) {
+      await sleep(60);
+      const v = mont.variants.find((x) => x.preview_path === path);
+      if (!v) throw new Error('Прегледът не е намерен.');
+      if (v.preview_expires_at && Date.parse(v.preview_expires_at) < Date.now()) throw new Error('Прегледът е изтекъл.');
+      const file = v.kind === 'short' ? 'short' : v.kind === 'hook' ? 'hook' : 'main';
+      return `${import.meta.env.BASE_URL}demo/variant-${file}.mp4`;
     },
   };
 }
