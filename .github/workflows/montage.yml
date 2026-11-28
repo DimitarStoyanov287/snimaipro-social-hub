@@ -84,7 +84,8 @@ jobs:
             variants=0
           fi
           echo "Queued or stale jobs: $jobs, variants: $variants"
-          if [ "$jobs" = "0" ] && [ "$variants" = "0" ]; then
+          # A manual run always continues: it also creates variants for done jobs that have none yet.
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ "$jobs" = "0" ] && [ "$variants" = "0" ]; then
             echo "has_jobs=false" >> "$GITHUB_OUTPUT"
           else
             echo "has_jobs=true" >> "$GITHUB_OUTPUT"
