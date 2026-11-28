@@ -22,22 +22,31 @@ jobs:
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
       WHISPER_MODEL: large-v3-turbo
     steps:
+      # Until setup is finished (secrets or the 0003 migration missing) the cron skips quietly
+      # instead of failing every 15 minutes. A manual run still fails loudly.
       - name: Check required secrets
+        id: secrets
         run: |
           missing=""
           for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY GOOGLE_SERVICE_ACCOUNT_JSON; do
             if [ -z "${!name}" ]; then missing="$missing $name"; fi
           done
           if [ -n "$missing" ]; then
+            if [ "${{ github.event_name }}" = "schedule" ]; then
+              echo "::warning::Montage not set up yet, missing secrets:$missing. Skipping."
+              echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
             echo "::error::Missing GitHub Actions secrets:$missing. Add them under Settings > Secrets and variables > Actions."
             exit 1
           fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
 
       # Cheap gate so the 15 minute cron costs seconds when nothing is waiting (count only, no row data).
       - name: Look for queued jobs
         id: queue
+        if: steps.secrets.outputs.ok == 'true'
         run: |
-          set -euo pipefail
+          set -uo pipefail
           # queued jobs, plus "processing" jobs older than 6 h whose runner died (worker re-queues them)
           cutoff=$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           range=$(curl -sS --fail-with-body --max-time 30 -I -G \
@@ -47,7 +56,14 @@ jobs:
             --data-urlencode "select=id" --data-urlencode "limit=1" \
             --data-urlencode "or=(status.eq.queued,and(status.eq.processing,started_at.lt.${cutoff}))" \
             "${SUPABASE_URL%/}/rest/v1/edit_jobs" \
-            | tr -d '\r' | grep -i '^content-range:' | awk '{print $2}')
+            | tr -d '\r' | grep -i '^content-range:' | awk '{print $2}') || true
+          if [ -z "${range:-}" ]; then
+            if [ "${{ github.event_name }}" = "schedule" ]; then
+              echo "::warning::Could not read edit_jobs (is migration 0003 applied?). Skipping."
+              echo "has_jobs=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            echo "::error::Could not read edit_jobs. Run supabase/migrations/0003_montage.sql in Supabase."; exit 1
+          fi
           total="${range##*/}"
           echo "Queued jobs: ${total:-unknown}"
           if [ "${total:-}" = "0" ]; then
