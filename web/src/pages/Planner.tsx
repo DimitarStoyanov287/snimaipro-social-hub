@@ -16,7 +16,7 @@ import {
 } from '../lib/planner';
 import { useAsync } from '../lib/useAsync';
 import { useMedia } from '../lib/useMedia';
-import type { PlannedPost, PlannedPostInput, PlannedPostPatch, PlanStatus } from '../types/db';
+import type { EditJob, PlannedPost, PlannedPostInput, PlannedPostPatch, PlanStatus } from '../types/db';
 
 type View = 'month' | 'week' | 'board';
 const IG_PREFIX = 'ig:';
@@ -27,8 +27,11 @@ const HINT_DAYS = 14;
 export default function Planner() {
   const { email } = useAuth();
   const q = useAsync(async () => {
-    const [plans, posts] = await Promise.all([api.getPlannedPosts(), api.getPosts()]);
-    return { plans, posts };
+    const [plans, posts, jobs] = await Promise.all([
+      api.getPlannedPosts(), api.getPosts(),
+      api.getEditJobs().catch(() => [] as EditJob[]), // montage tables may not exist yet
+    ]);
+    return { plans, posts, jobs };
   }, []);
   const [params, setParams] = useSearchParams();
   const [plans, setPlans] = useState<PlannedPost[]>([]);
@@ -48,6 +51,11 @@ export default function Planner() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 4500); return () => clearTimeout(t); }, [toast]);
 
   const posts = q.data?.posts;
+  const jobByPlan = useMemo(() => {
+    const m = new Map<string, EditJob>();
+    for (const j of q.data?.jobs ?? []) if (j.plan_id && !m.has(j.plan_id)) m.set(j.plan_id, j); // jobs come newest first
+    return m;
+  }, [q.data]);
   const postMap = useMemo(() => new Map((posts ?? []).map((p) => [p.id, p])), [posts]);
   const today = todayYmd();
 
@@ -307,6 +315,7 @@ export default function Planner() {
       {editor && posts && (
         <PlanEditor
           key={editor.plan?.id ?? 'new'} plan={editor.plan} defaults={editor.defaults} posts={posts} plans={plans}
+          montageJob={editor.plan ? jobByPlan.get(editor.plan.id) ?? null : null}
           owners={owners} defaultOwner={email} onSave={saveFromEditor} onDelete={deleteFromEditor} onClose={() => setEditor(null)}
         />
       )}

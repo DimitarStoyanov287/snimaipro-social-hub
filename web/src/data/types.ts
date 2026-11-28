@@ -1,4 +1,5 @@
 import type {
+  EditJob, EditJobDetail, EditJobInput,
   AccountDaily, AccountSnapshot, IngestRun, PlannedPost, PlannedPostInput, PlannedPostPatch, PostMetric,
   PostOverview, PostResult, PostResultInput, PostResultPatch, PostTagPatch,
 } from '../types/db';
@@ -35,4 +36,16 @@ export interface DataApi {
   createPlannedPost(input: PlannedPostInput): Promise<PlannedPost>;
   updatePlannedPost(id: string, patch: PlannedPostPatch): Promise<PlannedPost>;
   deletePlannedPost(id: string): Promise<void>;
+
+  // ----- montage (v3) -----
+  /** All jobs, newest first. */
+  getEditJobs(): Promise<EditJob[]>;
+  createEditJob(input: EditJobInput): Promise<EditJob>;
+  /** Job with its clips (sort_order), segments (clip, idx) and takes (line, rank). Null if not found. */
+  getEditJob(id: string): Promise<EditJobDetail | null>;
+  /** Make one take the chosen one for its line (null clears the line). Other takes of the line are unset first. */
+  setChosenTake(jobId: string, lineIdx: number, takeId: number | null): Promise<void>;
+  deleteEditJob(id: string): Promise<void>;
+  /** Run the job again: removes clips, transcripts and takes, status back to queued. */
+  requeueEditJob(id: string): Promise<EditJob>;
 }

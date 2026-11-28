@@ -1,0 +1,202 @@
+// Demo data for the montage workshop (v3). Words get deterministic timings, takes are scored with the
+// same formula the worker uses (docs/ARCHITECTURE.md), so the demo looks like real output.
+import type { EditClip, EditJob, EditSegment, EditTake, EditWord } from '../types/db';
+import { splitScript } from '../lib/montage/script';
+import { isFiller, tokensOf } from '../lib/montage/text';
+
+export const DEMO_SCRIPT = [
+  'Искаш да снимаш, но камерата, която ти трябва, струва колкото кола?',
+  'На snimai.pro наемаш професионална техника директно от хора, които снимат като теб.',
+  'Избираш камерата, обектива и светлините и виждаш цената за всеки ден.',
+  'Резервираш за секунди и се разбираш с човека къде и кога ще си вземеш техниката.',
+  'Връщаш я след снимките и плащаш само за дните, в които наистина си снимал.',
+  'Намери камерата си на snimai.pro и снимай още този уикенд.',
+].join('\n');
+
+interface Utt { text: string; line?: number }
+interface ClipDef {
+  name: string; fps: number; width: number; height: number; tc: string | null; hasAudio?: boolean; utts: Utt[];
+}
+
+/** Word timings: longer words take longer, commas leave a short pause. */
+function timeWords(text: string, start: number, seed: number): EditWord[] {
+  let t = start;
+  return text.split(' ').map((w, i) => {
+    const s = t;
+    const e = s + 0.11 + 0.034 * [...w.replace(/[^\p{L}\p{N}]/gu, '')].length;
+    t = e + 0.05 + (/[,.?!]$/.test(w) ? 0.17 : 0);
+    const p = 0.86 + ((seed * 31 + i * 17) % 14) / 100;
+    return { w, s: +s.toFixed(2), e: +e.toFixed(2), p: +Math.min(p, 0.99).toFixed(2) };
+  });
+}
+
+function ratio(a: string, b: string): number {
+  if (!a && !b) return 1;
+  const n = a.length, m = b.length;
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  }
+  return (2 * dp[0][0]) / (n + m);
+}
+
+/** Port of worker/takes.py count_restarts (back to back repeats, plus the opening reappearing early). */
+function countRestarts(tokens: string[]): number {
+  const n = tokens.length;
+  let count = 0;
+  for (let i = 0; i < n;) {
+    let hit = 0;
+    for (const k of [3, 2, 1]) {
+      if (i + 2 * k <= n && tokens.slice(i, i + k).join(' ') === tokens.slice(i + k, i + 2 * k).join(' ')) { hit = k; break; }
+    }
+    if (hit) { count++; i += hit; } else i++;
+  }
+  for (const k of [3, 2, 1]) {
+    if (n < 2 * k) continue;
+    const head = tokens.slice(0, k).join(' ');
+    let found = false;
+    for (let j = k + 1; j <= n - k && j < 0.4 * n; j++) if (tokens.slice(j, j + k).join(' ') === head) { found = true; break; }
+    if (found) { count++; break; }
+  }
+  return count;
+}
+
+export interface MontageSeed {
+  jobs: EditJob[];
+  clips: EditClip[];
+  segments: EditSegment[];
+  takes: EditTake[];
+}
+
+const JOB_A = 'a3f1c2d4-0001-4b6e-9a10-5e0c7d1f2a01';
+const JOB_B = 'a3f1c2d4-0002-4b6e-9a10-5e0c7d1f2a02';
+const JOB_C = 'a3f1c2d4-0003-4b6e-9a10-5e0c7d1f2a03';
+
+export function buildMontageSeed(planId: string | null, now = Date.now()): MontageSeed {
+  const ago = (min: number) => new Date(now - min * 60000).toISOString();
+  const clips: EditClip[] = [];
+  const segments: EditSegment[] = [];
+  const takes: EditTake[] = [];
+  let clipId = 100, segId = 1000, takeId = 5000;
+
+  function addClips(jobId: string, defs: ClipDef[], lines: string[] | null) {
+    const made: Array<{ clip: EditClip; utts: Array<{ utt: Utt; seg: EditSegment }> }> = [];
+    defs.forEach((d, order) => {
+      let t = 1.1 + order * 0.3;
+      const entry: Array<{ utt: Utt; seg: EditSegment }> = [];
+      const clip: EditClip = {
+        id: ++clipId, job_id: jobId, drive_file_id: `drv${clipId}x7Qa2LmN`, name: d.name, duration_s: 0, fps: d.fps,
+        width: d.width, height: d.height, start_tc: d.tc, has_audio: d.hasAudio ?? true, sort_order: order,
+      };
+      d.utts.forEach((utt, idx) => {
+        const w = timeWords(utt.text, t, clipId + idx);
+        const seg: EditSegment = {
+          id: ++segId, job_id: jobId, clip_id: clip.id, idx, start_s: w[0].s, end_s: w[w.length - 1].e, text: utt.text, words: w,
+        };
+        segments.push(seg);
+        entry.push({ utt, seg });
+        t = seg.end_s + 1.3 + ((idx * 7 + clipId) % 10) / 6;
+      });
+      clip.duration_s = +(t + 2.4).toFixed(3);
+      clips.push(clip);
+      made.push({ clip, utts: entry });
+    });
+    if (!lines) return;
+    // Candidate takes per line, scored with the architecture formula.
+    lines.forEach((line, lineIdx) => {
+      const cands = made.flatMap(({ clip, utts }) => utts.filter((u) => u.utt.line === lineIdx).map((u) => ({ clip, seg: u.seg })));
+      if (!cands.length) return;
+      const scored = cands.map((c, order) => {
+        const toks = tokensOf(c.seg.text);
+        const similarity = +ratio(tokensOf(line).join(' '), toks.join(' ')).toFixed(4);
+        const fillers = toks.filter(isFiller).length;
+        const restarts = countRestarts(toks);
+        const dur = c.seg.end_s - c.seg.start_s;
+        const wps = +(c.seg.words.length / dur).toFixed(2);
+        const recency = cands.length > 1 ? order / (cands.length - 1) : 1;
+        const pace = wps >= 2 && wps <= 3.8 ? 1 : 0.5;
+        const score = +(0.6 * similarity + 0.15 * (1 - Math.min(fillers, 4) / 4) + 0.1 * (1 - Math.min(restarts, 3) / 3) + 0.1 * recency + 0.05 * pace).toFixed(4);
+        return { c, similarity, fillers, restarts, wps, score };
+      }).sort((a, b) => b.score - a.score);
+      scored.slice(0, 5).forEach((s, i) => {
+        takes.push({
+          id: ++takeId, job_id: jobId, line_idx: lineIdx, clip_id: s.c.clip.id, start_s: s.c.seg.start_s, end_s: s.c.seg.end_s,
+          text: s.c.seg.text, similarity: s.similarity, fillers: s.fillers, restarts: s.restarts, words_per_sec: s.wps,
+          score: s.score, rank: i + 1, chosen: i === 0,
+        });
+      });
+    });
+  }
+
+  const linesA = splitScript(DEMO_SCRIPT);
+  addClips(JOB_A, [
+    {
+      name: 'IMG_2318.MOV', fps: 29.97, width: 1080, height: 1920, tc: null, utts: [
+        { text: 'Добре, започваме.' },
+        { text: 'Искаш да снимаш, но камерата, която ти трябва, струва колкото кола?', line: 0 },
+        { text: 'На snimai.pro наемаш ъъ професионална техника директно от хора, които снимат като теб.', line: 1 },
+        { text: 'Чакай, пак.' },
+        { text: 'Избираш камерата, обектива и светлините и виждаш цената за всеки ден.', line: 2 },
+        { text: 'Резервираш за секунди и значи се разбираш с човека къде и кога ще си вземеш техниката.', line: 3 },
+        { text: 'Връщаш я след снимките и плащаш само за дните, в които наистина си снимал.', line: 4 },
+        { text: 'Заповядайте в snimai.pro, там ви чака всичко за следващия ви проект.' },
+      ],
+    },
+    {
+      name: 'IMG_2319.MOV', fps: 29.97, width: 1080, height: 1920, tc: null, utts: [
+        { text: 'Искаш да снимаш, ъъ, но камерата, която ти трябва, струва колкото една кола?', line: 0 },
+        { text: 'На snimai.pro наемаш професионална техника директно от хора, които снимат като теб.', line: 1 },
+        { text: 'Избираш камерата, обектива и светлините и виждаш цената за всеки ден.', line: 2 },
+        { text: 'Резервираш за секунди и се разбираш с човека къде и кога ще си вземеш техниката.', line: 3 },
+        { text: 'Връщаш я след снимките и ъъ плащаш само за дните, в които наистина си снимал.', line: 4 },
+        { text: 'Намери камерата си на snimai.pro, ами, снимай още този уикенд.' },
+      ],
+    },
+    {
+      name: 'C0041.MP4', fps: 25, width: 2160, height: 3840, tc: '14:22:10:07', utts: [
+        { text: 'Искаш да снимаш, но камерата, която ти трябва, струва колкото кола?', line: 0 },
+        { text: 'На snimai.pro наемаш, на snimai.pro наемаш професионална техника директно от хора, които снимат като теб.', line: 1 },
+        { text: 'Избираш камерата, обектива и ъъ светлините и виждаш цената за всеки ден.', line: 2 },
+        { text: 'Резервираш за секунди и се разбираш с човека къде и кога ще вземеш техниката.', line: 3 },
+      ],
+    },
+  ], linesA);
+
+  addClips(JOB_C, [
+    {
+      name: 'IMG_2402.MOV', fps: 29.97, width: 1080, height: 1920, tc: null, utts: [
+        { text: 'Здравейте, аз съм Мария и днес ви показвам как изглежда един снимачен ден.' },
+        { text: 'Това е нашата основна камера, а тук до нея са обективите и светлините.' },
+        { text: 'Всичко това го наехме през snimai.pro за два дни.' },
+        { text: 'Чакай, да започна пак отначало.' },
+      ],
+    },
+    {
+      name: 'IMG_2403.MOV', fps: 29.97, width: 1080, height: 1920, tc: null, utts: [
+        { text: 'Най-хубавото е, че не трябва да купуваш скъпа техника за един проект.' },
+        { text: 'Взимаш каквото ти трябва, снимаш и го връщаш.' },
+      ],
+    },
+  ], null);
+
+  const jobs: EditJob[] = [
+    {
+      id: JOB_A, plan_id: planId, title: 'Сравнение: наем или покупка', drive_folder_id: '1AbCdEfGhIjKlMnOpQrStUvWxYz012345',
+      script: DEMO_SCRIPT, script_lines: linesA, language: 'bg', timeline_fps: null, status: 'done', progress: 100,
+      message: 'Готово: 3 клипа, 6 реда, 5 с намерен дубъл', created_by: 'demo@snimai.pro',
+      created_at: ago(2 * 24 * 60 + 35), started_at: ago(2 * 24 * 60 + 20), finished_at: ago(2 * 24 * 60 + 4),
+    },
+    {
+      id: JOB_B, plan_id: null, title: 'Оператор на седмицата: интервю', drive_folder_id: '1ZyXwVuTsRqPoNmLkJiHgFeDcBa987654',
+      script: 'Той снима от петнайсет години.\nНаема техника само през snimai.pro.\nПитайте го за любимия му обектив.',
+      script_lines: [], language: 'bg', timeline_fps: 25, status: 'processing', progress: 40,
+      message: 'Транскрибиране на клип 2 от 5', created_by: 'smm@snimai.pro', created_at: ago(25), started_at: ago(11), finished_at: null,
+    },
+    {
+      id: JOB_C, plan_id: null, title: 'Бекстейдж: ден на снимки', drive_folder_id: '1QwErTyUiOpAsDfGhJkLzXcVbNm135792',
+      script: null, script_lines: [], language: 'bg', timeline_fps: null, status: 'done', progress: 100,
+      message: 'Готово: 2 клипа', created_by: 'smm@snimai.pro', created_at: ago(5 * 24 * 60), started_at: ago(5 * 24 * 60 - 12), finished_at: ago(5 * 24 * 60 - 19),
+    },
+  ];
+  return { jobs, clips, segments, takes };
+}

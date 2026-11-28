@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { StatusChip } from '../montage/parts';
+import { JOB_STATUS_LABELS } from '../../lib/montageUi';
 import { addDays, sofiaHm, sofiaToIso, sofiaYmd } from '../../lib/dates';
 import { fmtDateTime, fmtInt } from '../../lib/format';
 import { HOOKS, hookLabel, TOPICS, topicLabel } from '../../lib/labels';
 import {
   DEFAULT_TIME, IG_CAPTION_LIMIT, PLAN_FORMAT_LABELS, PLAN_FORMATS, PLAN_STATUSES, planFormatOfPost, STATUS_LABELS,
 } from '../../lib/planner';
-import type { PlanFormat, PlannedPost, PlannedPostInput, PlanStatus, PostOverview } from '../../types/db';
+import type { EditJob, PlanFormat, PlannedPost, PlannedPostInput, PlanStatus, PostOverview } from '../../types/db';
 import Icon from '../Icon';
 import Thumb from '../Thumb';
 import { FormatGlyph } from './PlanCard';
@@ -15,6 +18,8 @@ export interface EditorProps {
   defaults?: Partial<PlannedPostInput>;
   posts: PostOverview[];
   plans: PlannedPost[];
+  /** Latest montage job of this plan, if any (v3). */
+  montageJob?: EditJob | null;
   owners: string[];
   defaultOwner: string | null;
   onSave: (input: PlannedPostInput, id: string | null) => Promise<void>;
@@ -24,7 +29,7 @@ export interface EditorProps {
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
-export default function PlanEditor({ plan, defaults, posts, plans, owners, defaultOwner, onSave, onDelete, onClose }: EditorProps) {
+export default function PlanEditor({ plan, defaults, posts, plans, montageJob, owners, defaultOwner, onSave, onDelete, onClose }: EditorProps) {
   const init = plan ?? { title: '', format: 'REELS' as PlanFormat, status: 'idea' as PlanStatus, ...defaults };
   const [title, setTitle] = useState(init.title ?? '');
   const [format, setFormat] = useState<PlanFormat>((init.format as PlanFormat) ?? 'REELS');
@@ -42,6 +47,7 @@ export default function PlanEditor({ plan, defaults, posts, plans, owners, defau
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDel, setConfirmDel] = useState(false);
+  const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
 
@@ -210,6 +216,24 @@ export default function PlanEditor({ plan, defaults, posts, plans, owners, defau
               <input className="field" type="email" list="plan-owners" value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="име@snimai.pro" />
               <datalist id="plan-owners">{owners.map((o) => <option key={o} value={o} />)}</datalist>
             </label>
+
+            {plan && (
+              <section aria-labelledby="montage-title" className="rounded-xl border border-cream/15 bg-ink-700 p-3">
+                <h3 id="montage-title" className="eyebrow mb-2">Монтаж</h3>
+                {montageJob ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusChip status={montageJob.status} />
+                    <span className="min-w-0 flex-1 truncate text-sm" title={montageJob.title}>{montageJob.title}</span>
+                    <Link to={`/montage/${montageJob.id}`} className="btn btn-ghost !min-h-[36px] !px-3" aria-label={`Отвори монтаж: ${JOB_STATUS_LABELS[montageJob.status]}`}>Отвори</Link>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="min-w-0 flex-1 text-sm text-cream-dim">Още няма обработка на клипове за този план. Сценарият се взема от запазения план.</p>
+                    <button type="button" className="btn btn-ghost !min-h-[36px] !px-3" onClick={() => navigate(`/montage?new=1&plan=${plan.id}`)}>Създай монтаж</button>
+                  </div>
+                )}
+              </section>
+            )}
 
             <section aria-labelledby="link-title">
               <h3 id="link-title" className="eyebrow mb-2">Свързана публикация</h3>

@@ -101,7 +101,7 @@ Goal: cut the two slowest parts of editing (subtitles, picking the right take) f
 6. Web app shows takes per line, lets the team switch `chosen`, and **generates FCPXML and SRT in the browser** from DB rows (instant, no re-run).
 
 ### Script splitting
-Split on blank lines and sentence ends (`.`, `!`, `?`, `…`) while keeping abbreviations together; a line longer than 25 words splits at the nearest comma. Trim, drop empties. Store in `script_lines`.
+Every line break starts a new line. Also split on sentence ends (`.`, `!`, `?`, `…`) while keeping abbreviations together; a line longer than 25 words splits at the nearest comma. Trim, drop empties. Store in `script_lines`.
 
 ### Take finding and scoring (worker)
 - Normalise text: lowercase, `ё`->`е`, strip punctuation, collapse spaces; numbers stay as said.
@@ -115,6 +115,9 @@ Split on blank lines and sentence ends (`.`, `!`, `?`, `…`) while keeping abbr
 - **No-script / all-clips timeline**: every clip in sort order, a marker at each segment start with its text.
 - **SRT** for the cut timeline built from the chosen takes' words: max 2 lines, 42 chars per line, 1 to 6 s per cue, split at punctuation/pauses > 0.4 s, timings shifted to timeline positions. Plus per-clip SRT and a plain transcript `.txt`.
 - Downloads named `{job title}_timeline.fcpxml`, `{job title}.srt`, etc. A short in-app guide: put the downloaded clips in one folder, DaVinci > File > Import > Timeline > pick the .fcpxml, relink to that folder; subtitles: drag the .srt onto the timeline.
+
+### Re-run and recovery
+"Пусни отново" in the web deletes the job's clips (segments and takes cascade) and resets it to `queued`, so the worker always starts clean. A job still `processing` 6 hours after `started_at` is treated as dead and queued again by the worker.
 
 ### Privacy
 Repo is public: worker logs only counts and timings, never transcript text, file names or script. No GitHub artifacts. Secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`.

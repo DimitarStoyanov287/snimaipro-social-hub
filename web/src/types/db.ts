@@ -168,3 +168,89 @@ export interface PlannedPost {
 
 export type PlannedPostInput = Partial<Omit<PlannedPost, 'id' | 'created_at' | 'updated_at' | 'created_by'>> & { title: string };
 export type PlannedPostPatch = Partial<Omit<PlannedPost, 'id' | 'created_at' | 'updated_at' | 'created_by'>>;
+
+// ---------- v3: mirrors supabase/migrations/0003_montage.sql ----------
+
+export type EditJobStatus = 'queued' | 'processing' | 'done' | 'error';
+
+/** Table public.edit_jobs. */
+export interface EditJob {
+  id: string;
+  plan_id: string | null;
+  title: string;
+  drive_folder_id: string;
+  script: string | null;
+  script_lines: string[];
+  language: string;
+  timeline_fps: number | null; // null = worker picks the most common clip fps
+  status: EditJobStatus;
+  progress: number; // 0..100
+  message: string | null;
+  created_by: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export type EditJobInput = Pick<EditJob, 'title' | 'drive_folder_id'> &
+  Partial<Pick<EditJob, 'plan_id' | 'script' | 'timeline_fps' | 'language'>>;
+
+/** Table public.edit_clips. */
+export interface EditClip {
+  id: number;
+  job_id: string;
+  drive_file_id: string;
+  name: string;
+  duration_s: number;
+  fps: number | null;
+  width: number | null;
+  height: number | null;
+  start_tc: string | null; // e.g. 01:00:00:00
+  has_audio: boolean;
+  sort_order: number;
+}
+
+/** One entry of edit_segments.words. */
+export interface EditWord {
+  w: string;
+  s: number;
+  e: number;
+  p?: number;
+}
+
+/** Table public.edit_segments. */
+export interface EditSegment {
+  id: number;
+  job_id: string;
+  clip_id: number;
+  idx: number;
+  start_s: number;
+  end_s: number;
+  text: string;
+  words: EditWord[];
+}
+
+/** Table public.edit_takes. */
+export interface EditTake {
+  id: number;
+  job_id: string;
+  line_idx: number;
+  clip_id: number;
+  start_s: number;
+  end_s: number;
+  text: string;
+  similarity: number; // 0..1
+  fillers: number;
+  restarts: number;
+  words_per_sec: number | null;
+  score: number; // 0..1
+  rank: number;
+  chosen: boolean;
+}
+
+export interface EditJobDetail {
+  job: EditJob;
+  clips: EditClip[];
+  segments: EditSegment[];
+  takes: EditTake[];
+}

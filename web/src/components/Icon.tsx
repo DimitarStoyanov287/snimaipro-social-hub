@@ -25,6 +25,11 @@ const PATHS: Record<string, string> = {
   story: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 2a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm0 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
   check: 'M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7l-9.2 9.2Z',
   edit: 'M4 17.3V20h2.7L17.8 8.9l-2.7-2.7L4 17.3ZM19.7 7a1 1 0 0 0 0-1.4l-1.3-1.3a1 1 0 0 0-1.4 0l-1.1 1.1 2.7 2.7L19.7 7Z',
+  film: 'M4 4h16v16H4V4Zm2 2v2h2V6H6Zm10 0v2h2V6h-2ZM6 10v4h12v-4H6Zm0 6v2h2v-2H6Zm10 0v2h2v-2h-2Z',
+  download: 'M11 4h2v8.2l2.6-2.6L17 11l-5 5-5-5 1.4-1.4L11 12.2V4ZM5 18h14v2H5v-2Z',
+  warn: 'M12 3 2 20h20L12 3Zm-1 6h2v5h-2V9Zm0 6h2v2h-2v-2Z',
+  chevD: 'M5 9l7 7 7-7-1.4-1.4L12 13.2 6.4 7.6 5 9Z',
+  copy: 'M8 3h11v14H8V3Zm2 2v10h7V5h-7ZM5 7h2v12h9v2H5V7Z',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm1 4v5l4 2-.9 1.8L11 13V7h2Z',
 };
 

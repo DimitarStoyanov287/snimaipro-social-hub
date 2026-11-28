@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
+  EditClip, EditJob, EditJobDetail, EditJobInput, EditSegment, EditTake,
   AccountDaily, AccountSnapshot, IngestRun, PlannedPost, PlannedPostInput, PlannedPostPatch, PostLatest,
   PostMetric, PostOverview, PostResult, PostResultInput, PostResultPatch,
 } from '../types/db';
@@ -14,6 +15,23 @@ function check<T>(res: { data: T | null; error: DbError | null }): T {
   }
   return res.data as T;
 }
+
+const num = (v: unknown): number => Number(v);
+const numOrNull = (v: unknown): number | null => (v == null ? null : Number(v));
+
+// PostgREST can return numeric columns as strings; the UI always works with numbers.
+const asJob = (r: EditJob): EditJob => ({
+  ...r, timeline_fps: numOrNull(r.timeline_fps), progress: num(r.progress), script_lines: Array.isArray(r.script_lines) ? r.script_lines : [],
+});
+const asClip = (r: EditClip): EditClip => ({ ...r, duration_s: num(r.duration_s), fps: numOrNull(r.fps) });
+const asSegment = (r: EditSegment): EditSegment => ({
+  ...r, start_s: num(r.start_s), end_s: num(r.end_s), words: Array.isArray(r.words) ? r.words : [],
+});
+const asTake = (r: EditTake): EditTake => ({
+  ...r, start_s: num(r.start_s), end_s: num(r.end_s), similarity: num(r.similarity), score: num(r.score), words_per_sec: numOrNull(r.words_per_sec),
+});
+
+const MIGRATION_HINT = 'Монтажът още не е включен в базата данни (липсва миграция 0003).';
 
 export function createSupabaseApi(sb: SupabaseClient): DataApi {
   let postsCache: Promise<PostOverview[]> | null = null;
@@ -115,6 +133,55 @@ export function createSupabaseApi(sb: SupabaseClient): DataApi {
     async deletePlannedPost(id) {
       const res = await sb.from('planned_posts').delete().eq('id', id).select('id');
       check(res as never);
+    },
+
+    async getEditJobs() {
+      const res = await sb.from('edit_jobs').select('*').order('created_at', { ascending: false }).limit(200);
+      if (res.error?.code === '42P01' || res.error?.code === 'PGRST205') throw new Error(MIGRATION_HINT);
+      return (check<EditJob[]>(res as never) ?? []).map(asJob);
+    },
+    async createEditJob(input: EditJobInput) {
+      const res = await sb.from('edit_jobs').insert({ language: 'bg', ...input }).select('*').single();
+      return asJob(check<EditJob>(res as never));
+    },
+    async getEditJob(id) {
+      const j = await sb.from('edit_jobs').select('*').eq('id', id).maybeSingle();
+      const job = check<EditJob | null>(j as never);
+      if (!job) return null;
+      const [c, s, t] = await Promise.all([
+        sb.from('edit_clips').select('*').eq('job_id', id).order('sort_order').order('id'),
+        sb.from('edit_segments').select('*').eq('job_id', id).order('clip_id').order('idx').limit(20000),
+        sb.from('edit_takes').select('*').eq('job_id', id).order('line_idx').order('rank').limit(5000),
+      ]);
+      const detail: EditJobDetail = {
+        job: asJob(job),
+        clips: (check<EditClip[]>(c as never) ?? []).map(asClip),
+        segments: (check<EditSegment[]>(s as never) ?? []).map(asSegment),
+        takes: (check<EditTake[]>(t as never) ?? []).map(asTake),
+      };
+      return detail;
+    },
+    async setChosenTake(jobId, lineIdx, takeId) {
+      // The partial unique index allows one chosen take per line, so unset first, then set.
+      const off = await sb.from('edit_takes').update({ chosen: false }).eq('job_id', jobId).eq('line_idx', lineIdx).eq('chosen', true);
+      check(off as never);
+      if (takeId == null) return;
+      const on = await sb.from('edit_takes').update({ chosen: true }).eq('id', takeId).eq('job_id', jobId).eq('line_idx', lineIdx).select('id');
+      const rows = check<Array<{ id: number }>>(on as never);
+      if (!rows || rows.length === 0) throw new Error('Дублът не е намерен.');
+    },
+    async deleteEditJob(id) {
+      const res = await sb.from('edit_jobs').delete().eq('id', id).select('id');
+      check(res as never);
+    },
+    async requeueEditJob(id) {
+      // Clips cascade to segments and takes, so the worker starts from a clean job.
+      const clean = await sb.from('edit_clips').delete().eq('job_id', id);
+      check(clean as never);
+      const res = await sb.from('edit_jobs')
+        .update({ status: 'queued', progress: 0, message: null, started_at: null, finished_at: null })
+        .eq('id', id).select('*').single();
+      return asJob(check<EditJob>(res as never));
     },
   };
 }

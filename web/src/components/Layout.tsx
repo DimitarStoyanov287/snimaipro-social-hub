@@ -7,6 +7,7 @@ import Logo from './Logo';
 const NAV = [
   { to: '/', label: 'Преглед', short: 'Преглед', icon: 'overview', end: true },
   { to: '/planner', label: 'Планер', short: 'Планер', icon: 'planner', end: false },
+  { to: '/montage', label: 'Монтаж', short: 'Монтаж', icon: 'film', end: false },
   { to: '/posts', label: 'Публикации', short: 'Постове', icon: 'posts', end: false },
   { to: '/followers', label: 'Последователи', short: 'Ръст', icon: 'followers', end: false },
   { to: '/compare', label: 'Сравнение', short: 'Сравн.', icon: 'compare', end: false },
@@ -77,7 +78,7 @@ export default function Layout() {
 
       {/* Mobile bottom nav */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-cream/10 bg-ink-900/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 border-t border-cream/10 bg-ink-900/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
         aria-label="Основна навигация"
       >
         {NAV.map((n) => (

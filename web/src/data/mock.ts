@@ -1,10 +1,12 @@
 import type {
+  EditJob,
   AccountDaily, AccountSnapshot, HookType, IngestRun, PlannedPost, PostLatest, PostMetric, PostOverview, PostResult,
   PostTagPatch, Topic,
 } from '../types/db';
 import { addDays, sofiaToIso, sofiaYmd } from '../lib/dates';
 import { planFormatOfPost } from '../lib/planner';
 import type { DataApi, PostDetail } from './types';
+import { buildMontageSeed, DEMO_SCRIPT } from './mockMontage';
 
 // ---------- deterministic PRNG so demo data is stable between reloads ----------
 function mulberry32(seed: number) {
@@ -348,6 +350,10 @@ export function createMockApi(): DataApi {
   const results = buildResults(posts);
   const plans = buildPlans(posts);
   let resultSeq = results.length + 100;
+  // Montage demo: the first job belongs to a Reels plan, whose script is the demo script.
+  const montagePlan = plans.find((p) => p.format === 'REELS' && p.title.startsWith('Сравнение'));
+  if (montagePlan && !montagePlan.script) montagePlan.script = DEMO_SCRIPT;
+  const mont = buildMontageSeed(montagePlan?.id ?? null);
   const sleep = (ms = 120) => new Promise((r) => setTimeout(r, ms));
   const nowIso = () => new Date().toISOString();
 
@@ -432,6 +438,57 @@ export function createMockApi(): DataApi {
       await sleep(120);
       const i = plans.findIndex((x) => x.id === id);
       if (i >= 0) plans.splice(i, 1);
+      for (const j of mont.jobs) if (j.plan_id === id) j.plan_id = null; // on delete set null
+    },
+
+    async getEditJobs() {
+      await sleep();
+      return mont.jobs.map((j) => ({ ...j })).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    },
+    async createEditJob(input) {
+      await sleep(200);
+      const row: EditJob = {
+        plan_id: null, language: 'bg', timeline_fps: null, ...input,
+        script: input.script?.trim() ? input.script : null,
+        id: uid(), script_lines: [], status: 'queued', progress: 0, message: null, created_by: 'demo@snimai.pro',
+        created_at: nowIso(), started_at: null, finished_at: null,
+      };
+      mont.jobs.push(row);
+      return { ...row };
+    },
+    async getEditJob(id) {
+      await sleep(100);
+      const job = mont.jobs.find((j) => j.id === id);
+      if (!job) return null;
+      const clips = mont.clips.filter((c) => c.job_id === id).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+      return {
+        job: { ...job },
+        clips: clips.map((c) => ({ ...c })),
+        segments: mont.segments.filter((s) => s.job_id === id).sort((a, b) => a.clip_id - b.clip_id || a.idx - b.idx).map((s) => ({ ...s })),
+        takes: mont.takes.filter((t) => t.job_id === id).sort((a, b) => a.line_idx - b.line_idx || a.rank - b.rank).map((t) => ({ ...t })),
+      };
+    },
+    async setChosenTake(jobId, lineIdx, takeId) {
+      await sleep(120);
+      const line = mont.takes.filter((t) => t.job_id === jobId && t.line_idx === lineIdx);
+      if (takeId != null && !line.some((t) => t.id === takeId)) throw new Error('Дублът не е намерен.');
+      for (const t of line) t.chosen = t.id === takeId;
+    },
+    async deleteEditJob(id) {
+      await sleep(150);
+      const drop = <T extends { job_id: string }>(arr: T[]) => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i].job_id === id) arr.splice(i, 1); };
+      drop(mont.clips); drop(mont.segments); drop(mont.takes);
+      const i = mont.jobs.findIndex((j) => j.id === id);
+      if (i >= 0) mont.jobs.splice(i, 1);
+    },
+    async requeueEditJob(id) {
+      await sleep(150);
+      const job = mont.jobs.find((j) => j.id === id);
+      if (!job) throw new Error('Обработката не е намерена.');
+      const drop = <T extends { job_id: string }>(arr: T[]) => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i].job_id === id) arr.splice(i, 1); };
+      drop(mont.clips); drop(mont.segments); drop(mont.takes);
+      Object.assign(job, { status: 'queued', progress: 0, message: null, started_at: null, finished_at: null });
+      return { ...job };
     },
   };
 }
