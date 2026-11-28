@@ -174,6 +174,9 @@ export type PlannedPostPatch = Partial<Omit<PlannedPost, 'id' | 'created_at' | '
 export type EditJobStatus = 'queued' | 'processing' | 'done' | 'error';
 
 /** Table public.edit_jobs. */
+/** Caption look chosen per job: A = dialogue, B = vlog (docs/ARCHITECTURE.md v3.1). */
+export type CaptionStyleId = 'A' | 'B';
+
 export interface EditJob {
   id: string;
   plan_id: string | null;
@@ -183,6 +186,7 @@ export interface EditJob {
   script_lines: string[];
   language: string;
   timeline_fps: number | null; // null = worker picks the most common clip fps
+  caption_style: CaptionStyleId;
   status: EditJobStatus;
   progress: number; // 0..100
   message: string | null;
@@ -193,7 +197,7 @@ export interface EditJob {
 }
 
 export type EditJobInput = Pick<EditJob, 'title' | 'drive_folder_id'> &
-  Partial<Pick<EditJob, 'plan_id' | 'script' | 'timeline_fps' | 'language'>>;
+  Partial<Pick<EditJob, 'plan_id' | 'script' | 'timeline_fps' | 'language' | 'caption_style'>>;
 
 /** Table public.edit_clips. */
 export interface EditClip {

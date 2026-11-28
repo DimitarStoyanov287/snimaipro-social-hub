@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon';
+import FontsPanel from '../components/montage/FontsPanel';
 import NewJobForm from '../components/montage/NewJobForm';
 import { plural, ProgressBar, StatusChip } from '../components/montage/parts';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
@@ -47,6 +48,8 @@ export default function Montage() {
           onCreated={(job) => navigate(`/montage/${job.id}`)} onCancel={() => setForm(false)}
         />
       )}
+
+      <FontsPanel />
 
       {jobsQ.loading && !jobs && <Loading />}
       {jobsQ.error && <ErrorBox message={jobsQ.error} onRetry={jobsQ.reload} />}

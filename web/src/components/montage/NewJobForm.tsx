@@ -4,8 +4,9 @@ import { parseDriveFolder, splitScript, stripTimePrefixes, TIMELINE_FPS_OPTIONS,
 import { fmtDate, fmtInt } from '../../lib/format';
 import { FPS_LABEL, SA_EMAIL, SA_PLACEHOLDER } from '../../lib/montageUi';
 import { PLAN_FORMAT_LABELS } from '../../lib/planner';
-import type { EditJob, PlannedPost } from '../../types/db';
+import type { CaptionStyleId, EditJob, PlannedPost } from '../../types/db';
 import Icon from '../Icon';
+import CaptionStylePicker from './CaptionStylePicker';
 
 interface Props {
   plans: PlannedPost[];
@@ -22,6 +23,7 @@ export default function NewJobForm({ plans, initialPlanId, onCreated, onCancel }
   const [folder, setFolder] = useState('');
   const [script, setScript] = useState(initScript);
   const [fps, setFps] = useState('');
+  const [captionStyle, setCaptionStyle] = useState<CaptionStyleId>('A');
   const [touchedFolder, setTouchedFolder] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +66,7 @@ export default function NewJobForm({ plans, initialPlanId, onCreated, onCancel }
         plan_id: planId || null,
         script: script.trim() ? script : null,
         timeline_fps: fps ? Number(fps) : null,
+        caption_style: captionStyle,
       });
       onCreated(job);
     } catch (err) {
@@ -123,6 +126,11 @@ export default function NewJobForm({ plans, initialPlanId, onCreated, onCancel }
                 {TIMELINE_FPS_OPTIONS.map((o) => <option key={o} value={o}>{FPS_LABEL(o)}</option>)}
               </select>
             </label>
+          </div>
+
+          <div>
+            <span className="eyebrow mb-1 block">Стил на надписите</span>
+            <CaptionStylePicker value={captionStyle} onChange={setCaptionStyle} />
           </div>
         </div>
 

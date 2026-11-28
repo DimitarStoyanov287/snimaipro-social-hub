@@ -148,7 +148,7 @@ describe('exports', () => {
   it('builds every file and names them after the job', () => {
     const job = {
       id: 'j', plan_id: null, title: 'Моят: Reel/1', drive_folder_id: 'x', script: 'a', script_lines: lines, language: 'bg',
-      timeline_fps: null, status: 'done' as const, progress: 100, message: null, created_by: null, created_at: '', started_at: null, finished_at: null,
+      timeline_fps: null, caption_style: 'A' as const, status: 'done' as const, progress: 100, message: null, created_by: null, created_at: '', started_at: null, finished_at: null,
     };
     const b = buildExports({ job, clips: [clipA, clipB], segments, takes });
     expect(b.fps.label).toBe(25); // tie between 29.97 and 25 goes to the lower rate

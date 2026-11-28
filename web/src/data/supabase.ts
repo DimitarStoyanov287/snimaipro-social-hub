@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
-  EditClip, EditJob, EditJobDetail, EditJobInput, EditSegment, EditTake,
+  CaptionStyleId, EditClip, EditJob, EditJobDetail, EditJobInput, EditSegment, EditTake,
   AccountDaily, AccountSnapshot, IngestRun, PlannedPost, PlannedPostInput, PlannedPostPatch, PostLatest,
   PostMetric, PostOverview, PostResult, PostResultInput, PostResultPatch,
 } from '../types/db';
@@ -21,7 +21,7 @@ const numOrNull = (v: unknown): number | null => (v == null ? null : Number(v));
 
 // PostgREST can return numeric columns as strings; the UI always works with numbers.
 const asJob = (r: EditJob): EditJob => ({
-  ...r, timeline_fps: numOrNull(r.timeline_fps), progress: num(r.progress), script_lines: Array.isArray(r.script_lines) ? r.script_lines : [],
+  ...r, caption_style: r.caption_style === 'B' ? 'B' : 'A', timeline_fps: numOrNull(r.timeline_fps), progress: num(r.progress), script_lines: Array.isArray(r.script_lines) ? r.script_lines : [],
 });
 const asClip = (r: EditClip): EditClip => ({ ...r, duration_s: num(r.duration_s), fps: numOrNull(r.fps) });
 const asSegment = (r: EditSegment): EditSegment => ({
@@ -141,7 +141,12 @@ export function createSupabaseApi(sb: SupabaseClient): DataApi {
       return (check<EditJob[]>(res as never) ?? []).map(asJob);
     },
     async createEditJob(input: EditJobInput) {
-      const res = await sb.from('edit_jobs').insert({ language: 'bg', ...input }).select('*').single();
+      let res = await sb.from('edit_jobs').insert({ language: 'bg', ...input }).select('*').single();
+      // Before migration 0004 the column does not exist: create the job without it.
+      if (res.error && input.caption_style && /caption_style/.test(res.error.message)) {
+        const { caption_style: _drop, ...rest } = input;
+        res = await sb.from('edit_jobs').insert({ language: 'bg', ...rest }).select('*').single();
+      }
       return asJob(check<EditJob>(res as never));
     },
     async getEditJob(id) {
@@ -169,6 +174,12 @@ export function createSupabaseApi(sb: SupabaseClient): DataApi {
       const on = await sb.from('edit_takes').update({ chosen: true }).eq('id', takeId).eq('job_id', jobId).eq('line_idx', lineIdx).select('id');
       const rows = check<Array<{ id: number }>>(on as never);
       if (!rows || rows.length === 0) throw new Error('Дублът не е намерен.');
+    },
+    async setCaptionStyle(id: string, style: CaptionStyleId) {
+      const res = await sb.from('edit_jobs').update({ caption_style: style }).eq('id', id).select('id');
+      if (res.error && /caption_style/.test(res.error.message)) throw new Error('Стиловете на надписите още не са включени в базата данни (липсва миграция 0004).');
+      const rows = check<Array<{ id: string }>>(res as never);
+      if (!rows || rows.length === 0) throw new Error('Обработката не е намерена.');
     },
     async deleteEditJob(id) {
       const res = await sb.from('edit_jobs').delete().eq('id', id).select('id');

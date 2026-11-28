@@ -1,8 +1,13 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { allFiles, buildExports, downloadFile, downloadZip, type ExportFile, safeName, TIMELINE_FPS_OPTIONS } from '../../lib/montage';
+import { buildDavinciPackage, downloadBytes, type PackageProgress } from '../../lib/montage/davinciPackage';
+import { FontsMissingError } from '../../lib/montage/fonts';
+import { captionStyleOf } from '../../lib/montage/captionStyles';
 import { FPS_LABEL } from '../../lib/montageUi';
 import type { EditJobDetail } from '../../types/db';
 import Icon from '../Icon';
+import { ProgressBar } from './parts';
 
 export default function ExportPanel({ detail, hasScript }: { detail: EditJobDetail; hasScript: boolean }) {
   const [fpsChoice, setFpsChoice] = useState('');
@@ -10,6 +15,23 @@ export default function ExportPanel({ detail, hasScript }: { detail: EditJobDeta
   const [zipping, setZipping] = useState(false);
   const bundle = useMemo(() => buildExports(detail, fpsChoice ? Number(fpsChoice) : null), [detail, fpsChoice]);
   const noClips = detail.clips.length === 0;
+  const style = captionStyleOf(detail.job.caption_style);
+  const [pkg, setPkg] = useState<PackageProgress | null>(null);
+  const [pkgError, setPkgError] = useState<{ text: string; fonts: boolean } | null>(null);
+  const canPkg = bundle.hasCut && bundle.cues.length > 0;
+
+  async function davinci() {
+    setPkgError(null); setPkg({ phase: 'fonts', done: 0, total: 1 });
+    try {
+      const out = await buildDavinciPackage(detail, fpsChoice ? Number(fpsChoice) : null, setPkg);
+      downloadBytes(out.zipName, out.bytes);
+      setNote(`Свален е ${out.zipName}: ${out.captionCount} надписа, ${out.pngCount} PNG файла.`);
+    } catch (e) {
+      if (e instanceof FontsMissingError) setPkgError({ text: `${e.message} Качи ги, за да се изрисуват надписите.`, fonts: true });
+      else setPkgError({ text: `Архивът не се получи: ${(e as Error).message}`, fonts: false });
+    } finally { setPkg(null); }
+  }
+  const pct = pkg ? (pkg.phase === 'render' ? Math.round((pkg.done / Math.max(1, pkg.total)) * 100) : pkg.phase === 'zip' ? 100 : 0) : 0;
 
   function get(f: ExportFile) {
     downloadFile(f);
@@ -33,6 +55,31 @@ export default function ExportPanel({ detail, hasScript }: { detail: EditJobDeta
           {TIMELINE_FPS_OPTIONS.map((o) => <option key={o} value={o}>{FPS_LABEL(o)}</option>)}
         </select>
       </label>
+
+      {hasScript && (
+        <div className="space-y-2 rounded-xl border border-brand-yellow/40 bg-brand-yellow/[0.06] p-3">
+          <button type="button" className="btn btn-primary w-full" onClick={davinci} disabled={!!pkg || !canPkg} data-testid="davinci-zip">
+            <Icon name="download" className="h-4 w-4" /> {pkg ? 'Подготвям архива...' : 'Изтегли за DaVinci (видео + надписи)'}
+          </button>
+          <p className="text-xs text-cream-dim">
+            Таймлайн с надписи на втора писта, само надписи, .srt и PNG файлове. Стил: {style.label}.
+            {!canPkg && ' Първо трябва да има избрани дублове с говор.'}
+          </p>
+          {pkg && (
+            <div role="status" aria-live="polite">
+              <ProgressBar value={pct} label="Рисуване на надписите" />
+              <p className="mt-1 text-xs text-cream-dim">
+                {pkg.phase === 'fonts' ? 'Зареждам шрифтовете' : pkg.phase === 'render' ? `Рисувам надписите: ${pkg.done} от ${pkg.total}` : 'Опаковам архива'}
+              </p>
+            </div>
+          )}
+          {pkgError && (
+            <p className="text-sm text-down" role="alert" data-testid="davinci-error">
+              {pkgError.text} {pkgError.fonts && <Link to="/montage#fonts" className="underline">Към Шрифтове</Link>}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="space-y-2">
         {hasScript && (
@@ -76,9 +123,9 @@ export default function ExportPanel({ detail, hasScript }: { detail: EditJobDeta
       <div className="rounded-xl border border-brand-yellow/30 bg-brand-yellow/[0.06] p-4 text-sm">
         <h3 className="eyebrow !text-brand-yellow">Как в DaVinci Resolve</h3>
         <ol className="mt-2 space-y-2 text-cream-dim">
-          <li className="flex gap-2.5"><span className="font-display text-lg font-bold leading-none text-brand-yellow">1</span><span>Свали клиповете от Drive в една папка на компютъра.</span></li>
-          <li className="flex gap-2.5"><span className="font-display text-lg font-bold leading-none text-brand-yellow">2</span><span>File, Import, Timeline и избери .fcpxml файла. При въпрос за липсващи файлове посочи папката с клиповете.</span></li>
-          <li className="flex gap-2.5"><span className="font-display text-lg font-bold leading-none text-brand-yellow">3</span><span>Плъзни .srt файла върху таймлайна, за да получиш субтитрите.</span></li>
+          <li className="flex gap-2.5"><span className="font-display text-lg font-bold leading-none text-brand-yellow">1</span><span>Свали клиповете от Drive в една папка. Разархивирай свалената папка с надписите до тях.</span></li>
+          <li className="flex gap-2.5"><span className="font-display text-lg font-bold leading-none text-brand-yellow">2</span><span>File, Import, Timeline и избери .fcpxml файла. Получаваш дублове на V1 и надписи на V2.</span></li>
+          <li className="flex gap-2.5"><span className="font-display text-lg font-bold leading-none text-brand-yellow">3</span><span>При въпрос за липсващи файлове посочи общата папка (клипове и надписи). Само надписи: импортирай файла „captions_only“. Ако предпочиташ субтитри, плъзни .srt върху таймлайна.</span></li>
         </ol>
       </div>
     </section>

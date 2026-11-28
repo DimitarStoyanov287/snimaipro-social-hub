@@ -448,7 +448,7 @@ export function createMockApi(): DataApi {
     async createEditJob(input) {
       await sleep(200);
       const row: EditJob = {
-        plan_id: null, language: 'bg', timeline_fps: null, ...input,
+        plan_id: null, language: 'bg', timeline_fps: null, ...input, caption_style: input.caption_style ?? 'A',
         script: input.script?.trim() ? input.script : null,
         id: uid(), script_lines: [], status: 'queued', progress: 0, message: null, created_by: 'demo@snimai.pro',
         created_at: nowIso(), started_at: null, finished_at: null,
@@ -473,6 +473,12 @@ export function createMockApi(): DataApi {
       const line = mont.takes.filter((t) => t.job_id === jobId && t.line_idx === lineIdx);
       if (takeId != null && !line.some((t) => t.id === takeId)) throw new Error('Дублът не е намерен.');
       for (const t of line) t.chosen = t.id === takeId;
+    },
+    async setCaptionStyle(id, style) {
+      await sleep(80);
+      const job = mont.jobs.find((j) => j.id === id);
+      if (!job) throw new Error('Обработката не е намерена.');
+      job.caption_style = style;
     },
     async deleteEditJob(id) {
       await sleep(150);

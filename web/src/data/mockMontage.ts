@@ -182,19 +182,19 @@ export function buildMontageSeed(planId: string | null, now = Date.now()): Monta
   const jobs: EditJob[] = [
     {
       id: JOB_A, plan_id: planId, title: 'Сравнение: наем или покупка', drive_folder_id: '1AbCdEfGhIjKlMnOpQrStUvWxYz012345',
-      script: DEMO_SCRIPT, script_lines: linesA, language: 'bg', timeline_fps: null, status: 'done', progress: 100,
+      script: DEMO_SCRIPT, script_lines: linesA, language: 'bg', timeline_fps: null, caption_style: 'A', status: 'done', progress: 100,
       message: 'Готово: 3 клипа, 6 реда, 5 с намерен дубъл', created_by: 'demo@snimai.pro',
       created_at: ago(2 * 24 * 60 + 35), started_at: ago(2 * 24 * 60 + 20), finished_at: ago(2 * 24 * 60 + 4),
     },
     {
       id: JOB_B, plan_id: null, title: 'Оператор на седмицата: интервю', drive_folder_id: '1ZyXwVuTsRqPoNmLkJiHgFeDcBa987654',
       script: 'Той снима от петнайсет години.\nНаема техника само през snimai.pro.\nПитайте го за любимия му обектив.',
-      script_lines: [], language: 'bg', timeline_fps: 25, status: 'processing', progress: 40,
+      script_lines: [], language: 'bg', timeline_fps: 25, caption_style: 'B', status: 'processing', progress: 40,
       message: 'Транскрибиране на клип 2 от 5', created_by: 'smm@snimai.pro', created_at: ago(25), started_at: ago(11), finished_at: null,
     },
     {
       id: JOB_C, plan_id: null, title: 'Бекстейдж: ден на снимки', drive_folder_id: '1QwErTyUiOpAsDfGhJkLzXcVbNm135792',
-      script: null, script_lines: [], language: 'bg', timeline_fps: null, status: 'done', progress: 100,
+      script: null, script_lines: [], language: 'bg', timeline_fps: null, caption_style: 'A', status: 'done', progress: 100,
       message: 'Готово: 2 клипа', created_by: 'smm@snimai.pro', created_at: ago(5 * 24 * 60), started_at: ago(5 * 24 * 60 - 12), finished_at: ago(5 * 24 * 60 - 19),
     },
   ];

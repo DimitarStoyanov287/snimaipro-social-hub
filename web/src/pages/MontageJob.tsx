@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import Icon from '../components/Icon';
+import CaptionsPanel from '../components/montage/CaptionsPanel';
 import ExportPanel from '../components/montage/ExportPanel';
 import { plural, ProgressBar, StatusChip } from '../components/montage/parts';
 import ScriptView from '../components/montage/ScriptView';
@@ -8,7 +9,7 @@ import TranscriptView from '../components/montage/TranscriptView';
 import { ErrorBox, Kpi, Loading } from '../components/ui';
 import { api } from '../data';
 import { fmtDateTime, fmtInt } from '../lib/format';
-import { clock, pickTimelineFps } from '../lib/montage';
+import { buildExports, clock, pickTimelineFps } from '../lib/montage';
 import { FPS_LABEL, hasScript, isActiveJob, jobLines } from '../lib/montageUi';
 import { usePolled } from '../lib/usePolled';
 import type { EditJobDetail } from '../types/db';
@@ -36,6 +37,7 @@ export default function MontageJob() {
   const scripted = !!job && hasScript(job);
   const activeTab: Tab = tab ?? (scripted ? 'script' : 'transcript');
   const fps = useMemo(() => pickTimelineFps(job?.timeline_fps, detail?.clips ?? []), [job?.timeline_fps, detail?.clips]);
+  const cueSamples = useMemo(() => (detail && scripted ? buildExports(detail).cues : []), [detail, scripted]);
   const footage = useMemo(() => (detail?.clips ?? []).reduce((s, c) => s + c.duration_s, 0), [detail?.clips]);
 
   async function choose(lineIdx: number, takeId: number) {
@@ -178,6 +180,12 @@ export default function MontageJob() {
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0">
+          {hasData && scripted && (
+            <CaptionsPanel
+              jobId={job.id} styleId={job.caption_style} cues={cueSamples} onError={(m) => setToast(m)}
+              onChanged={(st) => q.setData({ ...detail, job: { ...detail.job, caption_style: st } })}
+            />
+          )}
           {hasData || scripted ? (
             <>
               <div role="tablist" aria-label="Изглед" className="mb-4 inline-flex rounded-full border border-cream/15 p-0.5">

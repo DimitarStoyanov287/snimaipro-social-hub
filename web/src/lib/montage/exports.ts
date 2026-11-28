@@ -1,5 +1,7 @@
 import type { EditClip, EditJobDetail, EditSegment } from '../../types/db';
-import { clipSubtitleGroups, buildCut, cutSubtitleGroups } from './cut';
+import { buildCaptionCues, buildCaptionSrt, type CaptionCue, type CaptionStill, planStills } from './captions';
+import { captionStyleOf } from './captionStyles';
+import { clipSubtitleGroups, buildCut, type CutPlan } from './cut';
 import { buildAllClipsFcpxml, buildCutFcpxml } from './fcpxml';
 import { buildSrt } from './srt';
 import { clock, type FpsInfo, pickTimelineFps } from './timecode';
@@ -28,6 +30,10 @@ export interface ExportFile { name: string; mime: string; content: string }
 
 export interface ExportBundle {
   fps: FpsInfo;
+  plan: CutPlan;
+  /** Caption cues of the cut in the job's style, and the stills that cover them on the timeline. */
+  cues: CaptionCue[];
+  stills: CaptionStill[];
   hasCut: boolean;
   cutFcpxml: ExportFile | null;
   cutSrt: ExportFile | null;
@@ -46,6 +52,8 @@ export function buildExports(detail: EditJobDetail, fpsOverride?: number | null)
   const base = safeName(job.title);
   const plan = buildCut(clips, takes, fps);
   const hasCut = plan.items.length > 0;
+  const style = captionStyleOf(job.caption_style);
+  const cues = buildCaptionCues(plan, segments, style);
   const used = new Set<string>();
   const unique = (name: string) => {
     let n = name, i = 2;
@@ -55,9 +63,12 @@ export function buildExports(detail: EditJobDetail, fpsOverride?: number | null)
   };
   return {
     fps,
+    plan,
+    cues,
+    stills: planStills(cues, style, fps),
     hasCut,
     cutFcpxml: hasCut ? { name: `${base}_timeline.fcpxml`, mime: XML, content: buildCutFcpxml(job.title, plan, job.script_lines) } : null,
-    cutSrt: hasCut ? { name: `${base}.srt`, mime: SRT, content: buildSrt(cutSubtitleGroups(plan, segments)) } : null,
+    cutSrt: hasCut ? { name: `${base}.srt`, mime: SRT, content: buildCaptionSrt(cues, style) } : null,
     allClipsFcpxml: { name: `${base}_all-clips.fcpxml`, mime: XML, content: buildAllClipsFcpxml(job.title, clips, segments, fps) },
     perClip: [...clips].sort((a, b) => a.sort_order - b.sort_order).map((clip) => {
       const n = unique(safeName(clip.name, `clip_${clip.id}`));

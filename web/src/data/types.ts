@@ -1,5 +1,5 @@
 import type {
-  EditJob, EditJobDetail, EditJobInput,
+  CaptionStyleId, EditJob, EditJobDetail, EditJobInput,
   AccountDaily, AccountSnapshot, IngestRun, PlannedPost, PlannedPostInput, PlannedPostPatch, PostMetric,
   PostOverview, PostResult, PostResultInput, PostResultPatch, PostTagPatch,
 } from '../types/db';
@@ -45,6 +45,8 @@ export interface DataApi {
   getEditJob(id: string): Promise<EditJobDetail | null>;
   /** Make one take the chosen one for its line (null clears the line). Other takes of the line are unset first. */
   setChosenTake(jobId: string, lineIdx: number, takeId: number | null): Promise<void>;
+  /** Caption look for the job (edit_jobs.caption_style, migration 0004). */
+  setCaptionStyle(id: string, style: CaptionStyleId): Promise<void>;
   deleteEditJob(id: string): Promise<void>;
   /** Run the job again: removes clips, transcripts and takes, status back to queued. */
   requeueEditJob(id: string): Promise<EditJob>;
