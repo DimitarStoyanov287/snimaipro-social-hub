@@ -29,15 +29,27 @@ def is_media_name(name: str) -> bool:
 class DriveClient:
     def __init__(self, service_account_json: str | None = None, service=None):
         if service is None:
-            from google.oauth2 import service_account
             from googleapiclient.discovery import build
 
             raw = service_account_json or os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
-            try:
-                info = json.loads(raw)
-            except json.JSONDecodeError:
-                raise JobError("GOOGLE_SERVICE_ACCOUNT_JSON не е валиден JSON.") from None
-            creds = service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+            if raw.strip():
+                from google.oauth2 import service_account
+
+                try:
+                    info = json.loads(raw)
+                except json.JSONDecodeError:
+                    raise JobError("GOOGLE_SERVICE_ACCOUNT_JSON не е валиден JSON.") from None
+                creds = service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+            else:
+                # Keyless: Workload Identity Federation (google-github-actions/auth sets up
+                # application default credentials that impersonate the service account).
+                import google.auth
+                import google.auth.exceptions
+
+                try:
+                    creds, _ = google.auth.default(scopes=SCOPES)
+                except google.auth.exceptions.DefaultCredentialsError:
+                    raise JobError("Няма достъп до Google Drive: настрой Workload Identity или GOOGLE_SERVICE_ACCOUNT_JSON.") from None
             service = build("drive", "v3", credentials=creds, cache_discovery=False)
         self.service = service
 

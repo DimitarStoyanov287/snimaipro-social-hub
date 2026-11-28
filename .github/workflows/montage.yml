@@ -11,6 +11,7 @@ concurrency:
 
 permissions:
   contents: read
+  id-token: write   # keyless Google auth (Workload Identity Federation)
 
 jobs:
   montage:
@@ -20,6 +21,9 @@ jobs:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      # Keyless alternative to the JSON key (repository variables, not secrets):
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
       WHISPER_MODEL: large-v3-turbo
     steps:
       # Until setup is finished (secrets or the 0003 migration missing) the cron skips quietly
@@ -28,9 +32,12 @@ jobs:
         id: secrets
         run: |
           missing=""
-          for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY GOOGLE_SERVICE_ACCOUNT_JSON; do
+          for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY; do
             if [ -z "${!name}" ]; then missing="$missing $name"; fi
           done
+          if [ -z "$GOOGLE_SERVICE_ACCOUNT_JSON" ] && { [ -z "$GCP_WIF_PROVIDER" ] || [ -z "$GCP_SERVICE_ACCOUNT" ]; }; then
+            missing="$missing GCP_WIF_PROVIDER+GCP_SERVICE_ACCOUNT(variables)_or_GOOGLE_SERVICE_ACCOUNT_JSON"
+          fi
           if [ -n "$missing" ]; then
             if [ "${{ github.event_name }}" = "schedule" ]; then
               echo "::warning::Montage not set up yet, missing secrets:$missing. Skipping."
@@ -74,6 +81,13 @@ jobs:
 
       - uses: actions/checkout@v5
         if: steps.queue.outputs.has_jobs == 'true'
+
+      - name: Google auth (keyless)
+        if: steps.queue.outputs.has_jobs == 'true' && env.GOOGLE_SERVICE_ACCOUNT_JSON == '' && env.GCP_WIF_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_SERVICE_ACCOUNT }}
 
       - uses: actions/setup-python@v5
         if: steps.queue.outputs.has_jobs == 'true'
