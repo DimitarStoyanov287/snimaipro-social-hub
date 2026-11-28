@@ -157,7 +157,10 @@ def run(db, drive, transcriber, max_jobs: int = MAX_JOBS_PER_RUN, **kw) -> int:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    missing = [k for k in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "GOOGLE_SERVICE_ACCOUNT_JSON") if not os.environ.get(k)]
+    missing = [k for k in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY") if not os.environ.get(k)]
+    # Google: either a JSON key or keyless Workload Identity (GOOGLE_APPLICATION_CREDENTIALS from google-github-actions/auth).
+    if not os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON") and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        missing.append("GOOGLE_SERVICE_ACCOUNT_JSON or GOOGLE_APPLICATION_CREDENTIALS")
     if missing:
         log.error("Missing environment variables: %s", ", ".join(missing))
         return 1
