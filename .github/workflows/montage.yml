@@ -162,5 +162,5 @@ jobs:
         working-directory: render
         env:
           # Folder (in a Shared drive) for finished videos, a repository variable. The service account must be Content manager there.
-          DRIVE_OUTPUT_FOLDER_ID: ${{ vars.DRIVE_OUTPUT_FOLDER_ID }}
+          DRIVE_OUTPUT_FOLDER_ID: ${{ vars.DRIVE_OUTPUT_FOLDER_ID || '11ljvHB36-0JsmV-Tyc2hBlptlkCdGqKJ' }}
         run: npx tsx main.ts
