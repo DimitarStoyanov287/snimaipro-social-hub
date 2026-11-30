@@ -10,6 +10,7 @@ import {
 } from '../../lib/planner';
 import type { EditJob, PlanFormat, PlannedPost, PlannedPostInput, PlanStatus, PostOverview } from '../../types/db';
 import Icon from '../Icon';
+import ScriptEditor from '../montage/ScriptEditor';
 import Thumb from '../Thumb';
 import { FormatGlyph } from './PlanCard';
 
@@ -200,11 +201,11 @@ export default function PlanEditor({ plan, defaults, posts, plans, montageJob, o
               </span>
             </label>
 
-            <label className="block">
-              <span className="eyebrow mb-1 block">Сценарий (Reels, слайдове на карусел или кадри на Story)</span>
-              <textarea className="field min-h-[220px] resize-y font-mono text-[13px] leading-relaxed" value={script} onChange={(e) => setScript(e.target.value)}
-                placeholder={'0 до 3 сек: hook\n3 до 15 сек: ...'} />
-            </label>
+            <ScriptEditor
+              label="Сценарий (Reels, слайдове на карусел или кадри на Story)" value={script} onChange={setScript} layout="stack" minHeight={220}
+              placeholder={'# Сцена 1: Hook\nМИТКО: Колко струва камера за един ден?\n[преход: whip]'}
+              hint="Пиши свободно или със сценарен синтаксис: тагове за звук, преходи и паузи се виждат тук и се използват в Монтаж."
+            />
 
             <label className="block">
               <span className="eyebrow mb-1 block">Бележки</span>

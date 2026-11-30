@@ -86,43 +86,57 @@ const sameItems = (a: VariantItem[], b: VariantItem[]) =>
 
 const endsWithQuestion = (s: string | undefined) => !!s && /\?["'”’»)\s]*$/u.test(s.trim());
 
-/** Short: drop the lowest scoring line (never the first or the last) until the total fits SHORT_MAX_S. */
-function shortLines(ls: Line[]): Line[] {
+/** Short: drop the lowest scoring line (never the first, the last or a CTA line) until the total fits SHORT_MAX_S. */
+function shortLines(ls: Line[], cta: Set<number>): Line[] {
   const cur = [...ls];
   const total = () => cur.reduce((s, l) => s + itemDuration(toItem(l.take)), 0);
   while (total() > SHORT_MAX_S && cur.length > 2) {
-    let drop = 1;
-    for (let i = 2; i < cur.length - 1; i++) if (cur[i].take.score < cur[drop].take.score) drop = i;
+    let drop = -1;
+    for (let i = 1; i < cur.length - 1; i++) {
+      if (cta.has(cur[i].idx)) continue;
+      if (drop < 0 || cur[i].take.score < cur[drop].take.score) drop = i;
+    }
+    if (drop < 0) break; // only first, last and CTA lines are left
     cur.splice(drop, 1);
   }
   return cur;
 }
 
-/** Hook: a line ending in "?" (the best scoring one), else the best scoring line among lines 2..n, moved to the front. */
-function hookLines(ls: Line[], scriptLines?: string[]): Line[] {
+/**
+ * Hook: a line ending in "?" (the best scoring one), else the best scoring line among lines 2..n, moved to the front.
+ * A CTA line is never the hook and stays last (several CTA lines keep their order at the end). Null when there is no hook.
+ */
+function hookLines(ls: Line[], cta: Set<number>, scriptLines?: string[]): Line[] | null {
   const text = (l: Line) => scriptLines?.[l.idx] ?? l.take.text;
   const best = (cands: Line[]) => cands.reduce((a, b) => (b.take.score > a.take.score ? b : a));
-  const questions = ls.filter((l) => endsWithQuestion(text(l)));
-  const pick = questions.length ? best(questions) : best(ls.slice(1));
-  return [pick, ...ls.filter((l) => l !== pick)];
+  const questions = ls.filter((l) => !cta.has(l.idx) && endsWithQuestion(text(l)));
+  const others = ls.slice(1).filter((l) => !cta.has(l.idx));
+  const pool = questions.length ? questions : others;
+  if (!pool.length) return null;
+  const pick = best(pool);
+  const rest = ls.filter((l) => l !== pick);
+  return [pick, ...rest.filter((l) => !cta.has(l.idx)), ...rest.filter((l) => cta.has(l.idx))];
 }
 
 /**
  * The default variants of a job in order: main, short, hook. `takes` are all takes of the job; each line uses its chosen
  * take (rank 1 if none is marked). Lines without any take are skipped; no takes at all gives no variants.
+ * `ctaLines` are the line indices marked `[CTA]` in the script: Short never drops them, Hook keeps them last.
  */
-export function buildDefaultVariants(takes: TakeLike[], scriptLines?: string[]): VariantDraft[] {
+export function buildDefaultVariants(takes: TakeLike[], scriptLines?: string[], ctaLines?: Iterable<number>): VariantDraft[] {
   const ls = lines(takes);
   if (!ls.length) return [];
+  const cta = new Set(ctaLines ?? []);
   const main = draft('main', ls);
   const out: VariantDraft[] = [main];
   if (main.duration_s > SHORT_MAX_S) {
-    const s = draft('short', shortLines(ls));
+    const s = draft('short', shortLines(ls, cta));
     if (!sameItems(s.items, main.items)) out.push(s);
   }
   if (ls.length >= 3) {
-    const h = draft('hook', hookLines(ls, scriptLines));
-    if (!sameItems(h.items, main.items)) out.push(h);
+    const order = hookLines(ls, cta, scriptLines);
+    const h = order ? draft('hook', order) : null;
+    if (h && !sameItems(h.items, main.items)) out.push(h);
   }
   return out;
 }

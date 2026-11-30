@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon';
+import BrandAssetsPanel from '../components/montage/BrandAssetsPanel';
 import FontsPanel from '../components/montage/FontsPanel';
 import NewJobForm from '../components/montage/NewJobForm';
 import { plural, ProgressBar, StatusChip } from '../components/montage/parts';
@@ -13,6 +14,7 @@ import { usePolled } from '../lib/usePolled';
 import type { EditJob, EditVariant } from '../types/db';
 
 export default function Montage() {
+  const [draft, setDraft] = useState('');
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const jobsQ = usePolled(() => api.getEditJobs(), [], (jobs) => jobs.some(isActiveJob), 10000);
@@ -51,11 +53,14 @@ export default function Montage() {
         <NewJobForm
           key={planParam ?? 'free'}
           plans={plans} initialPlanId={planParam}
-          onCreated={(job) => navigate(`/montage/${job.id}`)} onCancel={() => setForm(false)}
+          onScriptChange={setDraft} onCreated={(job) => navigate(`/montage/${job.id}`)} onCancel={() => setForm(false)}
         />
       )}
 
-      <FontsPanel />
+      <div className="mb-6 grid items-start gap-6 lg:grid-cols-2">
+        <FontsPanel />
+        <BrandAssetsPanel script={draft} />
+      </div>
 
       {jobsQ.loading && !jobs && <Loading />}
       {jobsQ.error && <ErrorBox message={jobsQ.error} onRetry={jobsQ.reload} />}

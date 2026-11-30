@@ -50,7 +50,8 @@ jobs:
           echo "ok=true" >> "$GITHUB_OUTPUT"
 
       # Cheap gate so the 5 minute cron costs seconds when nothing is waiting (counts only, no row data).
-      # Work = queued jobs, stale "processing" jobs (6 h), queued variants, stale "rendering" variants (2 h).
+      # Work = queued jobs, stale "processing" jobs (6 h), queued variants, stale "rendering" variants (2 h),
+      # and queued finals (final_status = queued, migration 0006; stale rendering finals are re-queued by the renderer).
       - name: Look for queued work
         id: queue
         if: steps.secrets.outputs.ok == 'true'
@@ -83,9 +84,15 @@ jobs:
             echo "::warning::Could not read edit_variants (is migration 0005 applied?). Only jobs are checked."
             variants=0
           fi
-          echo "Queued or stale jobs: $jobs, variants: $variants"
+          # Finals are optional too: without migration 0006 the column is missing and the count is empty (fail soft).
+          finals=$(count edit_variants "(final_status.eq.queued,and(final_status.eq.rendering,updated_at.lt.${var_cutoff}))") || true
+          if [ -z "${finals:-}" ]; then
+            echo "::warning::Could not read final_status (is migration 0006 applied?). Finals are not checked."
+            finals=0
+          fi
+          echo "Queued or stale jobs: $jobs, variants: $variants, finals: $finals"
           # A manual run always continues: it also creates variants for done jobs that have none yet.
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ "$jobs" = "0" ] && [ "$variants" = "0" ]; then
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ "$jobs" = "0" ] && [ "$variants" = "0" ] && [ "$finals" = "0" ]; then
             echo "has_jobs=false" >> "$GITHUB_OUTPUT"
           else
             echo "has_jobs=true" >> "$GITHUB_OUTPUT"
@@ -131,7 +138,7 @@ jobs:
         if: steps.queue.outputs.has_jobs == 'true'
         run: python -m worker.main
 
-      # Renderer: default variants for finished jobs, then 540p previews with captions.
+      # Renderer: default variants for finished jobs, 540p previews, then queued 1080p finals uploaded to Drive.
       # Runs even if the worker step failed, so previews are not blocked by one bad job.
       - uses: actions/setup-node@v5
         if: steps.queue.outputs.has_jobs == 'true' && !cancelled()
@@ -153,4 +160,7 @@ jobs:
       - name: Run renderer
         if: steps.queue.outputs.has_jobs == 'true' && !cancelled()
         working-directory: render
+        env:
+          # Folder (in a Shared drive) for finished videos, a repository variable. The service account must be Content manager there.
+          DRIVE_OUTPUT_FOLDER_ID: ${{ vars.DRIVE_OUTPUT_FOLDER_ID }}
         run: npx tsx main.ts

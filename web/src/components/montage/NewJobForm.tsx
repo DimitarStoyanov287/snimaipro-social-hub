@@ -1,21 +1,26 @@
-import { useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../data';
-import { parseDriveFolder, splitScript, stripTimePrefixes, TIMELINE_FPS_OPTIONS, wordCount } from '../../lib/montage';
-import { fmtDate, fmtInt } from '../../lib/format';
+import { parseDriveFolder, stripTimePrefixes, TIMELINE_FPS_OPTIONS } from '../../lib/montage';
+import { startNow } from '../../data/dispatch';
+import { fmtDate } from '../../lib/format';
 import { FPS_LABEL, SA_EMAIL, SA_PLACEHOLDER } from '../../lib/montageUi';
 import { PLAN_FORMAT_LABELS } from '../../lib/planner';
 import type { CaptionStyleId, EditJob, PlannedPost } from '../../types/db';
 import Icon from '../Icon';
 import CaptionStylePicker from './CaptionStylePicker';
+import ScriptEditor, { safeParse } from './ScriptEditor';
+import { scriptFields } from './scriptPayload';
 
 interface Props {
   plans: PlannedPost[];
   initialPlanId?: string | null;
   onCreated: (job: EditJob) => void;
+  /** Lets the page show which sound effects the script being written refers to. */
+  onScriptChange?: (script: string) => void;
   onCancel: () => void;
 }
 
-export default function NewJobForm({ plans, initialPlanId, onCreated, onCancel }: Props) {
+export default function NewJobForm({ plans, initialPlanId, onCreated, onCancel, onScriptChange }: Props) {
   const initPlan = plans.find((p) => p.id === initialPlanId) ?? null;
   const initScript = initPlan?.script ? stripTimePrefixes(initPlan.script) : '';
   const [planId, setPlanId] = useState(initPlan?.id ?? '');
@@ -33,8 +38,16 @@ export default function NewJobForm({ plans, initialPlanId, onCreated, onCancel }
   const titleRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => { onScriptChange?.(script); }, [script, onScriptChange]);
+  useEffect(() => () => onScriptChange?.(''), [onScriptChange]);
   const parsed = useMemo(() => parseDriveFolder(folder), [folder]);
-  const lines = useMemo(() => splitScript(script), [script]);
+  // Caption style: the script's front matter (стил: A|B) sets it until the person picks one themselves.
+  const styleTouched = useRef(false);
+  const deferredScript = useDeferredValue(script);
+  const scriptStyle = useMemo(() => safeParse(deferredScript).doc?.meta.style, [deferredScript]);
+  useEffect(() => {
+    if (!styleTouched.current && (scriptStyle === 'A' || scriptStyle === 'B')) setCaptionStyle(scriptStyle);
+  }, [scriptStyle]);
   const sortedPlans = useMemo(
     () => plans.filter((p) => p.status !== 'cancelled').sort((a, b) => (b.planned_for ?? '').localeCompare(a.planned_for ?? '')),
     [plans],
@@ -64,10 +77,11 @@ export default function NewJobForm({ plans, initialPlanId, onCreated, onCancel }
         title: title.trim(),
         drive_folder_id: parsed.id,
         plan_id: planId || null,
-        script: script.trim() ? script : null,
+        ...scriptFields(script),
         timeline_fps: fps ? Number(fps) : null,
         caption_style: captionStyle,
       });
+      void startNow();
       onCreated(job);
     } catch (err) {
       setError((err as Error).message);
@@ -130,7 +144,7 @@ export default function NewJobForm({ plans, initialPlanId, onCreated, onCancel }
 
           <div>
             <span className="eyebrow mb-1 block">Стил на надписите</span>
-            <CaptionStylePicker value={captionStyle} onChange={setCaptionStyle} />
+            <CaptionStylePicker value={captionStyle} onChange={(v) => { styleTouched.current = true; setCaptionStyle(v); }} />
           </div>
         </div>
 
@@ -157,38 +171,11 @@ export default function NewJobForm({ plans, initialPlanId, onCreated, onCancel }
         </aside>
       </div>
 
-      <div>
-        <div className="grid gap-4 md:grid-cols-2">
-          <label className="block min-w-0">
-            <span className="eyebrow mb-1 block">Сценарий (по желание)</span>
-            <textarea
-              className="field min-h-[200px] resize-y text-[14px] leading-relaxed" value={script} onChange={(e) => setScript(e.target.value)}
-              placeholder={'Всеки ред или изречение е отделен дубъл.\nБез сценарий получаваш транскрипти и маркери.'} aria-describedby="script-hint"
-            />
-          </label>
-          <section aria-labelledby="split-title" className="min-w-0 rounded-xl border border-cream/10 bg-ink-800/60 p-3">
-            <h3 id="split-title" className="eyebrow mb-2">Така ще се търсят редовете</h3>
-            {lines.length === 0 ? (
-              <p className="text-sm text-cream-mute" id="script-hint">Без сценарий ще получиш транскрипти на всички клипове и маркери за DaVinci, но без избор на дубли.</p>
-            ) : (
-              <>
-                <ol className="max-h-[260px] space-y-1.5 overflow-y-auto pr-1" aria-live="polite">
-                  {lines.map((l, i) => (
-                    <li key={i} className="flex gap-2.5 text-sm">
-                      <span className="tabular mt-0.5 w-5 shrink-0 text-right font-display font-bold text-brand-yellow">{i + 1}</span>
-                      <span className="min-w-0 flex-1 break-words">{l}</span>
-                      <span className="tabular shrink-0 text-xs text-cream-mute">{fmtInt(wordCount(l))} д.</span>
-                    </li>
-                  ))}
-                </ol>
-                <p id="script-hint" className="mt-2 text-xs text-cream-mute">
-                  {fmtInt(lines.length)} {lines.length === 1 ? 'ред' : 'реда'}. Нов ред, точка, въпросителна или удивителна започват нов дубъл. Над 25 думи се реже по запетая.
-                </p>
-              </>
-            )}
-          </section>
-        </div>
-      </div>
+      <ScriptEditor
+        label="Сценарий (по желание)" value={script} onChange={setScript} minHeight={260}
+        placeholder={'Всеки казан ред е един дубъл.\nБез сценарий получаваш транскрипти и маркери.'}
+        hint="Без сценарий ще получиш транскрипти на всички клипове и маркери за DaVinci, но без избор на дубли."
+      />
 
       {error && <p className="text-sm text-down" role="alert">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">

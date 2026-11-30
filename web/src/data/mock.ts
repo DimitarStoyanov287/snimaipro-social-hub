@@ -1,5 +1,5 @@
 import type {
-  EditJob,
+  BrandAsset, EditJob,
   EditVariant,
   AccountDaily, AccountSnapshot, HookType, IngestRun, PlannedPost, PostLatest, PostMetric, PostOverview, PostResult,
   PostTagPatch, Topic,
@@ -7,7 +7,7 @@ import type {
 import { addDays, sofiaToIso, sofiaYmd } from '../lib/dates';
 import { planFormatOfPost } from '../lib/planner';
 import type { DataApi, PostDetail } from './types';
-import { buildMontageSeed, DEMO_SCRIPT } from './mockMontage';
+import { buildAssetSeed, buildMontageSeed, DEMO_SCRIPT } from './mockMontage';
 
 // ---------- deterministic PRNG so demo data is stable between reloads ----------
 function mulberry32(seed: number) {
@@ -355,6 +355,7 @@ export function createMockApi(): DataApi {
   const montagePlan = plans.find((p) => p.format === 'REELS' && p.title.startsWith('Сравнение'));
   if (montagePlan && !montagePlan.script) montagePlan.script = DEMO_SCRIPT;
   const mont = buildMontageSeed(montagePlan?.id ?? null);
+  const assets = buildAssetSeed();
   const sleep = (ms = 120) => new Promise((r) => setTimeout(r, ms));
   const nowIso = () => new Date().toISOString();
 
@@ -451,7 +452,7 @@ export function createMockApi(): DataApi {
       const row: EditJob = {
         plan_id: null, language: 'bg', timeline_fps: null, ...input, caption_style: input.caption_style ?? 'A',
         script: input.script?.trim() ? input.script : null,
-        id: uid(), script_lines: [], status: 'queued', progress: 0, message: null, created_by: 'demo@snimai.pro',
+        id: uid(), script_lines: input.script_lines ?? [], script_doc: input.script_doc ?? null, status: 'queued', progress: 0, message: null, created_by: 'demo@snimai.pro',
         created_at: nowIso(), started_at: null, finished_at: null,
       };
       mont.jobs.push(row);
@@ -503,6 +504,14 @@ export function createMockApi(): DataApi {
       // Demo of the renderer: queued variants start after a while, rendering ones advance on every poll.
       for (const v of mont.variants) {
         if (v.job_id !== jobId) continue;
+        // Same demo of the final render: queued starts after a while, rendering advances on every poll.
+        if (v.final_status === 'queued' && Date.now() - Date.parse(v.final_requested_at ?? v.updated_at) > 6000) Object.assign(v, { final_status: 'rendering', final_progress: 10, final_message: 'Рендериране на финала' });
+        else if (v.final_status === 'rendering') {
+          const p = Math.min(100, v.final_progress + 30);
+          Object.assign(v, p >= 100
+            ? { final_status: 'ready', final_progress: 100, final_message: null, final_drive_file_id: `demo-${v.id}`, final_drive_url: 'https://drive.google.com/file/d/demo/view', final_size_bytes: 31_700_000, final_finished_at: nowIso() }
+            : { final_progress: p });
+        }
         if (v.status === 'queued' && Date.now() - Date.parse(v.updated_at) > 8000) Object.assign(v, { status: 'rendering', progress: 10, message: 'Рендериране', updated_at: nowIso() });
         else if (v.status === 'rendering') {
           const p = Math.min(100, v.progress + 30);
@@ -521,6 +530,8 @@ export function createMockApi(): DataApi {
       await sleep(200);
       const row: EditVariant = {
         ...input, id: uid(), status: 'queued', progress: 0, message: null, preview_path: null, preview_expires_at: null,
+        timeline: null, final_status: null, final_progress: 0, final_message: null, final_drive_file_id: null, final_drive_url: null,
+        final_size_bytes: null, final_requested_at: null, final_finished_at: null,
         selected: false, created_by: 'demo@snimai.pro', created_at: nowIso(), updated_at: nowIso(),
       };
       mont.variants.push(row);
@@ -543,6 +554,41 @@ export function createMockApi(): DataApi {
       Object.assign(v, { status: 'queued', progress: 0, message: null, preview_path: null, preview_expires_at: null, updated_at: nowIso() });
       return { ...v };
     },
+    async requestFinal(id) {
+      await sleep(150);
+      const v = mont.variants.find((x) => x.id === id);
+      if (!v) throw new Error('Вариантът не е намерен.');
+      Object.assign(v, { final_status: 'queued', final_progress: 0, final_message: null, final_requested_at: nowIso(), final_finished_at: null });
+      return { ...v, items: [...v.items] };
+    },
+
+    async getBrandAssets() {
+      await sleep(80);
+      return assets.map((a) => ({ ...a })).sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+    },
+    async uploadBrandAsset(input) {
+      await sleep(250);
+      if (assets.some((a) => a.kind === input.kind && a.name === input.name)) throw new Error('Вече има файл с това име.');
+      const row: BrandAsset = {
+        id: uid(), kind: input.kind, name: input.name, storage_path: `${input.kind}/${uid()}`, is_default: false, duration_s: null, bpm: null,
+        license: input.license ?? null, source_url: input.source_url ?? null, notes: input.notes ?? null, created_by: 'demo@snimai.pro', created_at: nowIso(),
+      };
+      assets.push(row);
+      if (input.is_default) { for (const a of assets) if (a.kind === row.kind) a.is_default = a === row; }
+      return { ...row };
+    },
+    async setDefaultBrandAsset(id) {
+      await sleep(80);
+      const t = assets.find((a) => a.id === id);
+      if (!t) throw new Error('Файлът не е намерен.');
+      for (const a of assets) if (a.kind === t.kind) a.is_default = a === t;
+    },
+    async deleteBrandAsset(id) {
+      await sleep(80);
+      const i = assets.findIndex((a) => a.id === id);
+      if (i >= 0) assets.splice(i, 1);
+    },
+
     async getPreviewUrl(path) {
       await sleep(60);
       const v = mont.variants.find((x) => x.preview_path === path);

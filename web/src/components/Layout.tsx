@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom';
+import Toaster from './Toaster';
 import { api } from '../data';
 import { useAuth } from '../lib/auth';
 import Icon from './Icon';
@@ -74,6 +75,7 @@ export default function Layout() {
         <main className="mx-auto w-full max-w-[1200px] px-4 pb-28 pt-6 sm:px-6 lg:px-10 lg:pb-12 lg:pt-10">
           <Outlet />
         </main>
+        <Toaster />
       </div>
 
       {/* Mobile bottom nav */}

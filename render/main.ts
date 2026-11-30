@@ -1,13 +1,14 @@
-// Renderer entry: housekeeping, default variants, then render queued variants one by one.
+// Renderer entry: housekeeping, default variants, then render queued previews and queued finals one by one.
 // Privacy: the repo and the Actions logs are public. Log ids, counts and timings only.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServiceClient, SupabasePreviewStorage, SupabaseStore } from './src/db';
-import { GoogleDrive } from './src/drive';
+import { BrandAssets } from './src/brand';
+import { createServiceClient, SupabaseAssetStorage, SupabasePreviewStorage, SupabaseStore } from './src/db';
+import { GoogleDrive, GoogleDriveUploader } from './src/drive';
 import { bucketFonts } from './src/fonts';
 import { createDefaultVariants, housekeeping, STALE_HOURS } from './src/jobs';
-import { ClipCache, processVariant, realTools } from './src/render';
+import { ClipCache, processFinal, processVariant, realTools } from './src/render';
 
 const BUDGET_MIN = Number(process.env.RENDER_BUDGET_MIN ?? 200);
 const log = (m: string) => console.log(m);
@@ -27,20 +28,41 @@ async function main(): Promise<number> {
     }
     const stale = await store.requeueStale(STALE_HOURS);
     if (stale) log(`re-queued ${stale} stale variants`);
-    const created = await createDefaultVariants(store);
+    let finalsAvailable = true;
+    try {
+      const staleFinal = await store.requeueStaleFinal(STALE_HOURS);
+      if (staleFinal) log(`re-queued ${staleFinal} stale finals`);
+    } catch {
+      finalsAvailable = false;
+      log('finals not available (migration 0006 missing?), previews only');
+    }
+    const brand = new BrandAssets(store, new SupabaseAssetStorage(sb), join(work, 'brand'), log);
+    const created = await createDefaultVariants(store, brand);
     if (created.variants) log(`created ${created.variants} variants for ${created.jobs} jobs`);
 
+    let uploader: GoogleDriveUploader | undefined;
+    const outputFolderId = (process.env.DRIVE_OUTPUT_FOLDER_ID ?? '').trim() || null;
     const cache = new ClipCache(work, new GoogleDrive());
-    const deps = { store, storage, fonts: bucketFonts(sb), cache, tools: realTools, workDir: join(work, 'out'), log };
+    const deps = {
+      store, storage, fonts: bucketFonts(sb), cache, tools: realTools, brand, outputFolderId, workDir: join(work, 'out'), log,
+      // created lazily: only a final needs write access to Drive
+      get uploader() { return uploader ??= GoogleDriveUploader.fromEnvironment(); },
+    };
     let ok = 0;
     let failed = 0;
+    let finals = 0;
     while ((Date.now() - started) / 60_000 < BUDGET_MIN) {
+      // previews first (the team is waiting at the page), then finals
       const v = await store.claimNext();
-      if (!v) break;
-      if (await processVariant(deps, v)) ok++; else failed++;
+      if (v) { if (await processVariant(deps, v)) ok++; else failed++; continue; }
+      if (!finalsAvailable) break;
+      let f = null;
+      try { f = await store.claimNextFinal(); } catch { finalsAvailable = false; log('finals not available (migration 0006 missing?)'); }
+      if (!f) break;
+      if (await processFinal(deps, f)) finals++; else failed++;
     }
     await cache.release();
-    log(`done: ${ok} ready, ${failed} failed, ${Math.round((Date.now() - started) / 1000)} s`);
+    log(`done: ${ok} previews, ${finals} finals, ${failed} failed, ${Math.round((Date.now() - started) / 1000)} s`);
     return 0;
   } finally {
     await rm(work, { recursive: true, force: true });

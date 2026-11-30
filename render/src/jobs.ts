@@ -1,11 +1,14 @@
 // Run level steps around the render loop: default variants, stale re-queue, housekeeping of previews.
+import { parseScriptDoc } from '../../web/src/lib/montage/scriptdoc';
+import { buildTimeline } from '../../web/src/lib/montage/timeline';
 import { buildDefaultVariants } from '../../web/src/lib/montage/variants';
-import type { PreviewStorage, Store } from './types';
+import type { BrandAssets } from './brand';
+import type { PreviewStorage, Store, Timeline } from './types';
 
 export const STALE_HOURS = 2;
 
 /** Default variants (main, short, hook) for done jobs with a script that have no variants yet. Once per job. */
-export async function createDefaultVariants(store: Store): Promise<{ jobs: number; variants: number }> {
+export async function createDefaultVariants(store: Store, brand?: Pick<BrandAssets, 'load'>): Promise<{ jobs: number; variants: number }> {
   const jobs = await store.doneJobsWithScript();
   if (!jobs.length) return { jobs: 0, variants: 0 };
   const have = await store.jobIdsWithVariants(jobs.map((j) => j.id));
@@ -14,9 +17,21 @@ export async function createDefaultVariants(store: Store): Promise<{ jobs: numbe
   for (const j of jobs) {
     if (have.has(j.id)) continue;
     const takes = await store.takesOf(j.id);
-    const drafts = buildDefaultVariants(takes, j.script_lines);
+    const doc = j.script_doc ?? parseScriptDoc(j.script);
+    const cta = doc.lines.filter((l) => l.cta).map((l) => l.idx);
+    const drafts = buildDefaultVariants(takes, j.script_lines, cta);
     if (!drafts.length) continue;
-    if (await store.insertVariantsIfNone(j.id, j.caption_style ?? 'A', drafts)) { nJobs++; nVariants += drafts.length; }
+    const style = doc.meta.style ?? j.caption_style ?? 'A';
+    // The timeline of each variant is stored with it, so the Hub can show it before anything is rendered.
+    let timelines: Timeline[] | undefined;
+    try {
+      const data = await store.loadJobData(j.id, [...new Set(takes.map((t) => t.clip_id))]);
+      const b = brand ? await brand.load() : { sfxNames: [], lutNames: [], defaultLut: null };
+      timelines = drafts.map((d) => buildTimeline(data.job, data.clips, data.segments, takes, d.items, {
+        doc, style, sfxNames: b.sfxNames, defaultLut: b.defaultLut, lutNames: b.lutNames,
+      }));
+    } catch { timelines = undefined; } // the renderer builds it again before rendering
+    if (await store.insertVariantsIfNone(j.id, style, drafts, timelines)) { nJobs++; nVariants += drafts.length; }
   }
   return { jobs: nJobs, variants: nVariants };
 }

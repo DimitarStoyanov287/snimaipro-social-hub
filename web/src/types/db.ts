@@ -169,6 +169,9 @@ export interface PlannedPost {
 export type PlannedPostInput = Partial<Omit<PlannedPost, 'id' | 'created_at' | 'updated_at' | 'created_by'>> & { title: string };
 export type PlannedPostPatch = Partial<Omit<PlannedPost, 'id' | 'created_at' | 'updated_at' | 'created_by'>>;
 
+import type { ScriptDoc } from '../lib/montage/scriptdoc';
+import type { Timeline } from '../lib/montage/timeline';
+
 // ---------- v3: mirrors supabase/migrations/0003_montage.sql ----------
 
 export type EditJobStatus = 'queued' | 'processing' | 'done' | 'error';
@@ -187,6 +190,8 @@ export interface EditJob {
   language: string;
   timeline_fps: number | null; // null = worker picks the most common clip fps
   caption_style: CaptionStyleId;
+  /** Parsed script (migration 0006): tags, speakers, emphasis. Null for plain scripts. */
+  script_doc?: ScriptDoc | null;
   status: EditJobStatus;
   progress: number; // 0..100
   message: string | null;
@@ -197,7 +202,7 @@ export interface EditJob {
 }
 
 export type EditJobInput = Pick<EditJob, 'title' | 'drive_folder_id'> &
-  Partial<Pick<EditJob, 'plan_id' | 'script' | 'timeline_fps' | 'language' | 'caption_style'>>;
+  Partial<Pick<EditJob, 'plan_id' | 'script' | 'script_lines' | 'script_doc' | 'timeline_fps' | 'language' | 'caption_style'>>;
 
 /** Table public.edit_clips. */
 export interface EditClip {
@@ -287,6 +292,16 @@ export interface EditVariant {
   message: string | null;
   preview_path: string | null; // object path in the 'previews' bucket
   preview_expires_at: string | null;
+  /** Edit decision list (migration 0006), written by the renderer. */
+  timeline: TimelineV1 | null;
+  final_status: FinalStatus | null;
+  final_progress: number; // 0..100
+  final_message: string | null;
+  final_drive_file_id: string | null;
+  final_drive_url: string | null;
+  final_size_bytes: number | null;
+  final_requested_at: string | null;
+  final_finished_at: string | null;
   selected: boolean;
   created_by: string | null;
   created_at: string;
@@ -294,3 +309,41 @@ export interface EditVariant {
 }
 
 export type EditVariantInput = Pick<EditVariant, 'job_id' | 'kind' | 'name' | 'caption_style' | 'items' | 'duration_s'>;
+
+// ---------- v5 phase 0+1: mirrors supabase/migrations/0006_final_render.sql ----------
+
+export type FinalStatus = 'queued' | 'rendering' | 'ready' | 'error';
+export type TransitionType = 'cut' | 'fade' | 'whip' | 'punch';
+
+export type { ScriptBoundary, ScriptDoc, ScriptLine } from '../lib/montage/scriptdoc';
+
+/** Stored in edit_variants.timeline (docs/ARCHITECTURE.md, "Timeline v1"); built by lib/montage/timeline.ts. */
+export type TimelineV1 = Timeline;
+
+export type BrandAssetKind = 'lut' | 'sfx' | 'music';
+
+/** Table public.brand_assets. */
+export interface BrandAsset {
+  id: string;
+  kind: BrandAssetKind;
+  name: string;
+  storage_path: string;
+  is_default: boolean;
+  duration_s: number | null;
+  bpm: number | null;
+  license: string | null;
+  source_url: string | null;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface BrandAssetInput {
+  kind: BrandAssetKind;
+  name: string;
+  file: File;
+  license?: string | null;
+  source_url?: string | null;
+  notes?: string | null;
+  is_default?: boolean;
+}

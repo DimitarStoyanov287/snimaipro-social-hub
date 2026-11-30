@@ -9,6 +9,7 @@ import VariantsSection from '../components/montage/VariantsSection';
 import TranscriptView from '../components/montage/TranscriptView';
 import { ErrorBox, Kpi, Loading } from '../components/ui';
 import { api } from '../data';
+import { startNow } from '../data/dispatch';
 import { fmtDateTime, fmtInt } from '../lib/format';
 import { buildExports, clock, pickTimelineFps } from '../lib/montage';
 import { FPS_LABEL, hasScript, isActiveJob, jobLines } from '../lib/montageUi';
@@ -64,7 +65,7 @@ export default function MontageJob() {
   async function requeue() {
     if (!job) return;
     setBusy(true);
-    try { await api.requeueEditJob(job.id); setConfirm(null); setTab(null); await q.reload(); setToast('Обработката е пусната отново.'); }
+    try { await api.requeueEditJob(job.id); setConfirm(null); setTab(null); await q.reload(); setToast('Обработката е пусната отново.'); void startNow(); }
     catch (e) { setToast(`Не се получи: ${(e as Error).message}`); }
     finally { setBusy(false); }
   }

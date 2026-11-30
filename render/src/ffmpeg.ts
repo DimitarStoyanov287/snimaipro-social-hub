@@ -1,93 +1,32 @@
 // ffmpeg and ffprobe: argument builder (pure, tested) and runners.
 import { spawn } from 'node:child_process';
-import type { CutItem } from '../../web/src/lib/montage/cut';
-import type { FpsInfo } from '../../web/src/lib/montage/timecode';
 import { RenderError } from './types';
 
-export const OUT_W = 540;
-export const OUT_H = 960;
 export const AUDIO_RATE = 48000;
 
-/** Scale and crop for "cover" into the output frame: scale to cover, then crop the middle. */
-export interface CoverCrop { scaleW: number; scaleH: number; cropX: number; cropY: number }
+/**
+ * "Cover" the other way round: the region of the source that has the aspect of the output frame, centred (even numbers,
+ * so 4:2:0 chroma stays aligned). Cropping first and scaling the small region is much cheaper than scaling up and cropping.
+ */
+export interface SourceCrop { cropW: number; cropH: number; cropX: number; cropY: number }
 
-export function coverCrop(width: number, height: number, outW = OUT_W, outH = OUT_H): CoverCrop {
-  const k = Math.max(outW / width, outH / height);
-  const scaleW = Math.max(outW, Math.ceil(width * k - 1e-6));
-  const scaleH = Math.max(outH, Math.ceil(height * k - 1e-6));
-  return { scaleW, scaleH, cropX: Math.floor((scaleW - outW) / 2), cropY: Math.floor((scaleH - outH) / 2) };
+export function sourceCrop(width: number, height: number, outW: number, outH: number): SourceCrop {
+  const even = (n: number) => Math.max(2, 2 * Math.floor(n / 2));
+  let cropW = width;
+  let cropH = height;
+  if (width * outH > height * outW) cropW = even(Math.min(width, Math.round((height * outW) / outH)));
+  else if (width * outH < height * outW) cropH = even(Math.min(height, Math.round((width * outH) / outW)));
+  cropW = even(cropW);
+  cropH = even(cropH);
+  return { cropW, cropH, cropX: 2 * Math.floor((width - cropW) / 4), cropY: 2 * Math.floor((height - cropH) / 4) };
 }
 
 /** What the renderer knows about a downloaded clip (from ffprobe, displayed size after rotation). */
-export interface SourceInfo { file: string; width: number; height: number; hasAudio: boolean }
-
-export interface FfmpegJob {
-  items: CutItem[];
-  /** Per clip id. */
-  sources: Map<number, SourceInfo>;
-  fps: FpsInfo;
-  totalFrames: number;
-  /** ffconcat list of the caption track, if any. */
-  captionList?: string | null;
-  output: string;
-}
-
-const num = (n: number) => (Math.round(n * 1e6) / 1e6).toString();
-/** Frame rate as an ffmpeg rational (our FpsInfo holds the frame duration). */
-export const rateOf = (f: FpsInfo): string => `${f.den}/${f.num}`;
-
-/** Start and length in seconds of one cut item (handles and clip bounds are already in the plan). */
-export function itemTrim(it: CutItem, fps: FpsInfo): { startS: number; durS: number } {
-  return { startS: it.inFrames / fps.fps, durS: it.durFrames / fps.fps };
-}
-
-export function buildFfmpegArgs(job: FfmpegJob): string[] {
-  const { items, fps, totalFrames } = job;
-  if (!items.length) throw new RenderError('Вариантът е празен.', 'empty');
-  const args: string[] = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-progress', 'pipe:1', '-nostats'];
-  const f: string[] = [];
-  const rate = rateOf(fps);
-  items.forEach((it, i) => {
-    const src = job.sources.get(it.clip.id);
-    if (!src) throw new RenderError('Част от клиповете липсва. Пусни заданието отново.', 'no_source');
-    const { startS, durS } = itemTrim(it, fps);
-    // -ss before -i is an accurate seek when transcoding.
-    args.push('-ss', num(startS), '-t', num(durS), '-i', src.file);
-    const c = coverCrop(src.width, src.height);
-    f.push(
-      `[${i}:v:0]scale=${c.scaleW}:${c.scaleH}:flags=bicubic,crop=${OUT_W}:${OUT_H}:${c.cropX}:${c.cropY},fps=${rate},setsar=1,format=yuv420p,` +
-      `tpad=stop_mode=clone:stop=4,trim=end_frame=${it.durFrames},setpts=PTS-STARTPTS[v${i}]`,
-    );
-    const a = src.hasAudio
-      ? `[${i}:a:0]aresample=${AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur=${num(durS)},atrim=end=${num(durS)},asetpts=PTS-STARTPTS[a${i}]`
-      : `anullsrc=r=${AUDIO_RATE}:cl=stereo:d=${num(durS)},aformat=sample_fmts=fltp,atrim=end=${num(durS)},asetpts=PTS-STARTPTS[a${i}]`;
-    f.push(a);
-  });
-  f.push(`${items.map((_, i) => `[v${i}][a${i}]`).join('')}concat=n=${items.length}:v=1:a=1[vc][ac]`);
-  let last = 'vc';
-  if (job.captionList) {
-    const k = items.length;
-    args.push('-f', 'concat', '-safe', '0', '-i', job.captionList);
-    f.push(`[${k}:v:0]scale=${OUT_W}:${OUT_H}:flags=lanczos,format=rgba,fps=${rate}[cap]`);
-    f.push('[vc][cap]overlay=0:0:format=auto:eof_action=pass:shortest=0,format=yuv420p[vo]');
-    last = 'vo';
-  }
-  f.push(`[ac]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=${AUDIO_RATE},aformat=channel_layouts=stereo[ao]`);
-  args.push(
-    '-filter_complex', f.join(';'),
-    '-map', `[${last}]`, '-map', '[ao]',
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac', '-b:a', '96k',
-    '-movflags', '+faststart',
-    '-t', num(totalFrames / fps.fps),
-    '-y', job.output,
-  );
-  return args;
-}
+export interface SourceInfo { file: string; width: number; height: number; hasAudio: boolean; hdr?: boolean }
 
 // ---------- runners ----------
 
-const TAIL = 4000;
+const TAIL = 12000;
 
 function run(cmd: string, args: string[], onStdout?: (chunk: string) => void, timeoutMs = 90 * 60_000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -124,7 +63,19 @@ export async function runFfmpeg(args: string[], onProgress?: (outSeconds: number
   }
 }
 
-export interface ProbeResult { width: number; height: number; hasAudio: boolean; durationS: number }
+/** Runs ffmpeg and returns what it printed on stderr (for loudnorm's JSON); throws a RenderError on a non zero exit. */
+export async function runFfmpegCapture(args: string[]): Promise<string> {
+  const res = await run('ffmpeg', args);
+  if (res.code !== 0) {
+    console.error(`ffmpeg exit ${res.code}: ${res.stderr.split('\n').slice(-4).join(' | ').slice(0, 600)}`);
+    throw new RenderError('Измерването на звука не успя. Опитай пак.', 'ffmpeg_measure');
+  }
+  return res.stderr;
+}
+
+export interface ProbeResult { width: number; height: number; hasAudio: boolean; durationS: number; fps: number; colorTransfer: string | null; hdr: boolean }
+
+export const isHdrTransfer = (t: string | null | undefined): boolean => t === 'arib-std-b67' || t === 'smpte2084';
 
 /** Displayed size (rotation applied), audio presence and duration of a media file. */
 export async function probeFile(file: string): Promise<ProbeResult> {
@@ -133,7 +84,12 @@ export async function probeFile(file: string): Promise<ProbeResult> {
   return parseProbe(res.stdout);
 }
 
-interface ProbeStream { codec_type?: string; width?: number; height?: number; tags?: { rotate?: string }; side_data_list?: Array<{ rotation?: number }>; disposition?: { attached_pic?: number } }
+interface ProbeStream { codec_type?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; color_transfer?: string; tags?: { rotate?: string }; side_data_list?: Array<{ rotation?: number }>; disposition?: { attached_pic?: number } }
+
+const rational = (r: string | undefined): number => {
+  const m = /^(\d+)\/(\d+)$/.exec(r ?? '');
+  return m && Number(m[2]) > 0 ? Number(m[1]) / Number(m[2]) : 0;
+};
 
 export function parseProbe(json: string): ProbeResult {
   let d: { streams?: ProbeStream[]; format?: { duration?: string } };
@@ -148,5 +104,8 @@ export function parseProbe(json: string): ProbeResult {
     height: swap ? v.width : v.height,
     hasAudio: streams.some((s) => s.codec_type === 'audio'),
     durationS: Number(d.format?.duration ?? 0) || 0,
+    fps: rational(v.avg_frame_rate) || rational(v.r_frame_rate),
+    colorTransfer: v.color_transfer ?? null,
+    hdr: isHdrTransfer(v.color_transfer),
   };
 }

@@ -182,3 +182,39 @@ describe('durations and cut plan', () => {
     expect(plan.totalFrames).toBe(plan.items[0].durFrames + plan.items[1].durFrames);
   });
 });
+
+describe('CTA lines (v5)', () => {
+  it('short never drops a CTA line, even the lowest scoring one in the middle', () => {
+    const t = [
+      T(0, 1, { len: 9, score: 0.9 }), T(1, 1, { len: 9, score: 0.8 }), T(2, 1, { len: 9, score: 0.01 }),
+      T(3, 1, { len: 9, score: 0.7 }), T(4, 1, { len: 9, score: 0.6 }),
+    ];
+    const short = buildDefaultVariants(t, undefined, [2]).find((v) => v.kind === 'short')!;
+    expect(lineOf(short)).toContain(2);
+    expect(lineOf(short)).toEqual([0, 2, 4]); // 1 and 3 had to go instead
+  });
+
+  it('short stops dropping when only first, last and CTA lines are left', () => {
+    const t = [T(0, 1, { len: 12 }), T(1, 1, { len: 12 }), T(2, 1, { len: 12 }), T(3, 1, { len: 12 })];
+    const v = buildDefaultVariants(t, undefined, [1, 2]);
+    // nothing can be dropped, so short equals main and is not offered
+    expect(v.map((x) => x.kind)).not.toContain('short');
+  });
+
+  it('hook keeps the CTA line last and never makes it the hook', () => {
+    const t = [T(0, 1, { score: 0.5 }), T(1, 1, { score: 0.6 }), T(2, 1, { score: 0.9 }), T(3, 1, { text: 'Линк?', score: 0.99 })];
+    const hook = buildDefaultVariants(t, ['Едно.', 'Две.', 'Три.', 'Линк в профила?'], [3]).find((v) => v.kind === 'hook')!;
+    expect(lineOf(hook)).toEqual([2, 0, 1, 3]);
+  });
+
+  it('hook moves a CTA line that sits in the middle to the end', () => {
+    const t = [T(0, 1), T(1, 1, { score: 0.4 }), T(2, 1, { score: 0.9 }), T(3, 1, { score: 0.6 })];
+    const hook = buildDefaultVariants(t, undefined, [1]).find((v) => v.kind === 'hook')!;
+    expect(lineOf(hook)).toEqual([2, 0, 3, 1]);
+  });
+
+  it('works unchanged without CTA lines', () => {
+    const t = [T(0, 1, { score: 1 }), T(1, 1, { score: 0.4 }), T(2, 1, { score: 0.9 }), T(3, 1, { score: 0.6 })];
+    expect(buildDefaultVariants(t, undefined, [])).toEqual(buildDefaultVariants(t));
+  });
+});

@@ -1,6 +1,6 @@
 // Demo data for the montage workshop (v3). Words get deterministic timings, takes are scored with the
 // same formula the worker uses (docs/ARCHITECTURE.md), so the demo looks like real output.
-import type { EditClip, EditJob, EditSegment, EditTake, EditVariant, EditWord, VariantItem } from '../types/db';
+import type { BrandAsset, EditClip, EditJob, EditSegment, EditTake, EditVariant, EditWord, TimelineV1, VariantItem } from '../types/db';
 import { customItems, itemsDuration } from '../components/montage/variantItems';
 import { splitScript } from '../lib/montage/script';
 import { isFiller, tokensOf } from '../lib/montage/text';
@@ -184,19 +184,19 @@ export function buildMontageSeed(planId: string | null, now = Date.now()): Monta
   const jobs: EditJob[] = [
     {
       id: JOB_A, plan_id: planId, title: 'Сравнение: наем или покупка', drive_folder_id: '1AbCdEfGhIjKlMnOpQrStUvWxYz012345',
-      script: DEMO_SCRIPT, script_lines: linesA, language: 'bg', timeline_fps: null, caption_style: 'A', status: 'done', progress: 100,
+      script: DEMO_SCRIPT, script_lines: linesA, language: 'bg', timeline_fps: null, caption_style: 'A', script_doc: null, status: 'done', progress: 100,
       message: 'Готово: 3 клипа, 6 реда, 5 с намерен дубъл', created_by: 'demo@snimai.pro',
       created_at: ago(2 * 24 * 60 + 35), started_at: ago(2 * 24 * 60 + 20), finished_at: ago(2 * 24 * 60 + 4),
     },
     {
       id: JOB_B, plan_id: null, title: 'Оператор на седмицата: интервю', drive_folder_id: '1ZyXwVuTsRqPoNmLkJiHgFeDcBa987654',
       script: 'Той снима от петнайсет години.\nНаема техника само през snimai.pro.\nПитайте го за любимия му обектив.',
-      script_lines: [], language: 'bg', timeline_fps: 25, caption_style: 'B', status: 'processing', progress: 40,
+      script_lines: [], language: 'bg', timeline_fps: 25, caption_style: 'B', script_doc: null, status: 'processing', progress: 40,
       message: 'Транскрибиране на клип 2 от 5', created_by: 'smm@snimai.pro', created_at: ago(25), started_at: ago(11), finished_at: null,
     },
     {
       id: JOB_C, plan_id: null, title: 'Бекстейдж: ден на снимки', drive_folder_id: '1QwErTyUiOpAsDfGhJkLzXcVbNm135792',
-      script: null, script_lines: [], language: 'bg', timeline_fps: null, caption_style: 'A', status: 'done', progress: 100,
+      script: null, script_lines: [], language: 'bg', timeline_fps: null, caption_style: 'A', script_doc: null, status: 'done', progress: 100,
       message: 'Готово: 2 клипа', created_by: 'smm@snimai.pro', created_at: ago(5 * 24 * 60), started_at: ago(5 * 24 * 60 - 12), finished_at: ago(5 * 24 * 60 - 19),
     },
   ];
@@ -211,14 +211,56 @@ export function buildMontageSeed(planId: string | null, now = Date.now()): Monta
   const mkVariant = (n: number, kind: EditVariant['kind'], name: string, items: VariantItem[], over: Partial<EditVariant>): EditVariant => ({
     id: `b7e2d9a0-000${n}-4c1f-8d00-7a5b3c9e1f0${n}`, job_id: JOB_A, kind, name, caption_style: 'A', items,
     duration_s: itemsDuration(items), status: 'ready', progress: 100, message: null, preview_path: null, preview_expires_at: null,
+    timeline: null, final_status: null, final_progress: 0, final_message: null, final_drive_file_id: null, final_drive_url: null,
+    final_size_bytes: null, final_requested_at: null, final_finished_at: null,
     selected: false, created_by: 'demo@snimai.pro', created_at: ago(2 * 24 * 60 - 6 - n), updated_at: ago(2 * 24 * 60 - 6 - n), ...over,
   });
   const inDays = (d: number) => new Date(now + d * 86400000).toISOString();
   const variants: EditVariant[] = [
-    mkVariant(1, 'main', 'Основен', mainItems, { duration_s: 10, preview_path: `${JOB_A}/b7e2d9a0-0001.mp4`, preview_expires_at: inDays(6), selected: true }),
-    mkVariant(2, 'short', 'Кратък', shortItems, { duration_s: 7, preview_path: `${JOB_A}/b7e2d9a0-0002.mp4`, preview_expires_at: inDays(6) }),
+    mkVariant(1, 'main', 'Основен', mainItems, {
+      duration_s: 10, preview_path: `${JOB_A}/b7e2d9a0-0001.mp4`, preview_expires_at: inDays(6), selected: true,
+      timeline: demoTimeline(mainItems), final_status: 'ready', final_progress: 100, final_drive_file_id: 'demo-final-1',
+      final_drive_url: 'https://drive.google.com/file/d/demo-final-1/view', final_size_bytes: 38_400_000,
+      final_requested_at: ago(2 * 24 * 60 - 30), final_finished_at: ago(2 * 24 * 60 - 41),
+    }),
+    mkVariant(2, 'short', 'Кратък', shortItems, {
+      duration_s: 7, preview_path: `${JOB_A}/b7e2d9a0-0002.mp4`, preview_expires_at: inDays(6), timeline: demoTimeline(shortItems),
+      final_status: 'rendering', final_progress: 55, final_message: 'Кодиране на финала', final_requested_at: ago(4),
+    }),
     mkVariant(3, 'hook', 'Друг hook', hookItems, { duration_s: null, status: 'rendering', progress: 40, message: 'Кадри с надписи: 3 от 6' }),
     mkVariant(4, 'alt', 'Други дублове', mainItems, { duration_s: 8, preview_path: `${JOB_A}/b7e2d9a0-0004.mp4`, preview_expires_at: inDays(-1) }),
   ];
   return { jobs, clips, segments, takes, variants };
+}
+
+/** A small believable timeline for the demo: a whip into line 2, a punch on line 3, a fade into the last line. */
+function demoTimeline(items: VariantItem[]): TimelineV1 {
+  let at = 0;
+  const video: TimelineV1['video'] = items.map((it, i) => {
+    const durMs = Math.round(((it.out_s - it.in_s) + 0.24) * 1000 / 33.333) * 33;
+    const type = i === 1 ? 'whip' : i === 2 ? 'punch' : i === items.length - 1 && i > 0 ? 'fade' : 'cut';
+    const v = {
+      id: `v${i}`, clipId: it.clip_id, srcInMs: Math.round(it.in_s * 1000), srcOutMs: Math.round(it.out_s * 1000), atMs: at, durMs,
+      scale: i % 2 ? 1.08 : 1, punch: i === 2 ? [{ atMs: at + 900, durMs: 1200, scale: 1.12 }] : [],
+      transitionIn: { type: type as 'cut', durMs: type === 'fade' ? 200 : type === 'whip' ? 250 : 0 },
+    };
+    at += durMs;
+    return v;
+  });
+  return {
+    version: 1, fps: 30, width: 1080, height: 1920, durationMs: at, video,
+    overlays: [{ kind: 'caption', atMs: 200, durMs: 1400, text: 'Искаш да снимаш', style: 'A' }, { kind: 'text', atMs: 0, durMs: 2000, text: '3000 евро?', style: 'A' }],
+    audio: { voiceGainDb: 0, sfx: [{ name: 'whoosh', atMs: video[1]?.atMs ?? 0, gainDb: -8 }, { name: 'pop', atMs: video[2]?.atMs ?? 0, gainDb: -6 }], music: null },
+    grade: { lut: 'snimai-warm' },
+  };
+}
+
+export function buildAssetSeed(now = Date.now()): BrandAsset[] {
+  const ago = (d: number) => new Date(now - d * 86400000).toISOString();
+  const base = { duration_s: null, bpm: null, notes: null, created_by: 'demo@snimai.pro' };
+  return [
+    { ...base, id: 'c1a00000-0001-4000-8000-000000000001', kind: 'lut', name: 'snimai-warm', storage_path: 'lut/snimai-warm.cube', is_default: true, license: 'Собствена', source_url: null, created_at: ago(9) },
+    { ...base, id: 'c1a00000-0002-4000-8000-000000000002', kind: 'sfx', name: 'whoosh', storage_path: 'sfx/whoosh.wav', is_default: false, duration_s: 0.62, license: 'Pixabay Content License', source_url: 'https://pixabay.com/sound-effects/', created_at: ago(8) },
+    { ...base, id: 'c1a00000-0003-4000-8000-000000000003', kind: 'sfx', name: 'pop', storage_path: 'sfx/pop.wav', is_default: false, duration_s: 0.18, license: 'CC0', source_url: 'https://freesound.org/', created_at: ago(8) },
+  ];
 }

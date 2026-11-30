@@ -1,5 +1,6 @@
 import type { EditClip, EditSegment, EditTake, EditWord } from '../../types/db';
 import { type FpsInfo, toFrames, toFramesFloor } from './timecode';
+import { stripMarkerWords } from './markers';
 import type { TimedWord } from './srt';
 
 /** Handles added before and after each take so cuts do not clip the first and last syllable. */
@@ -66,6 +67,17 @@ export function wordsInRange(segments: EditSegment[], clipId: number, start: num
   return out.sort((a, b) => a.s - b.s);
 }
 
+/** The spoken words of a take in clip time (marker phrases at its edges dropped); without word timings the text is spread over the take. */
+export function takeTimedWords(segments: EditSegment[], clipId: number, take: Pick<EditTake, 'start_s' | 'end_s' | 'text'>): TimedWord[] {
+  const words = stripMarkerWords(wordsInRange(segments, clipId, take.start_s, take.end_s).map(toTimed));
+  if (words.length) return words;
+  const parts = take.text.split(/\s+/).filter(Boolean).map((text) => ({ text }));
+  return stripMarkerWords(parts).map((p, i, all) => {
+    const span = take.end_s - take.start_s;
+    return { text: p.text, start: take.start_s + (span * i) / all.length, end: take.start_s + (span * (i + 1)) / all.length };
+  });
+}
+
 /** Subtitle word groups for the cut, one group per take, shifted to timeline positions. */
 export function cutSubtitleGroups(plan: CutPlan, segments: EditSegment[]): TimedWord[][] {
   const { fps } = plan;
@@ -73,14 +85,7 @@ export function cutSubtitleGroups(plan: CutPlan, segments: EditSegment[]): Timed
     const offsetS = it.offsetFrames / fps.fps;
     const durS = it.durFrames / fps.fps;
     const inS = it.inFrames / fps.fps;
-    const words = wordsInRange(segments, it.clip.id, it.take.start_s, it.take.end_s);
-    const timed: TimedWord[] = words.length
-      ? words.map(toTimed)
-      : // No word timings stored: show the spoken text across the whole take.
-        it.take.text.split(/\s+/).filter(Boolean).map((text, i, all) => {
-          const span = it.take.end_s - it.take.start_s;
-          return { text, start: it.take.start_s + (span * i) / all.length, end: it.take.start_s + (span * (i + 1)) / all.length };
-        });
+    const timed = takeTimedWords(segments, it.clip.id, it.take);
     return timed.map((w) => {
       const start = Math.min(Math.max(offsetS + (w.start - inS), offsetS), offsetS + durS);
       const end = Math.min(Math.max(offsetS + (w.end - inS), start), offsetS + durS);

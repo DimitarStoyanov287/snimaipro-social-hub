@@ -1,10 +1,12 @@
 // Supabase access with the service role. Never logs row data; errors carry only table, operation and status.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { readFile } from 'node:fs/promises';
-import type { CaptionStyleId, EditTake, JobData, JobHead, PreviewStorage, Store, VariantDraft, VariantRow } from './types';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import type { AssetStorage, BrandAssetRow, CaptionStyleId, EditTake, FinalResult, JobData, JobHead, PreviewStorage, Store, Timeline, VariantDraft, VariantRow } from './types';
 
 export const PREVIEW_BUCKET = 'previews';
 export const FONT_BUCKET = 'brand-fonts';
+export const BRAND_BUCKET = 'brand-assets';
 const PAGE = 1000;
 
 export class DbError extends Error {
@@ -47,9 +49,16 @@ export class SupabaseStore implements Store {
   constructor(readonly sb: SupabaseClient = createServiceClient()) {}
 
   async doneJobsWithScript(): Promise<JobHead[]> {
-    const rows = await must<JobHead[]>('jobs.done', () =>
-      this.sb.from('edit_jobs').select('id,title,script,script_lines,caption_style,timeline_fps')
-        .eq('status', 'done').not('script', 'is', null).order('created_at', { ascending: false }).limit(200));
+    const q = (cols: string) => () =>
+      this.sb.from('edit_jobs').select(cols)
+        .eq('status', 'done').not('script', 'is', null).order('created_at', { ascending: false }).limit(200);
+    let rows: JobHead[];
+    try {
+      rows = await must<JobHead[]>('jobs.done', q('id,title,script,script_lines,caption_style,timeline_fps,script_doc') as never);
+    } catch {
+      // migration 0006 not applied yet: no script_doc column
+      rows = await must<JobHead[]>('jobs.done', q('id,title,script,script_lines,caption_style,timeline_fps') as never);
+    }
     return rows.filter((j) => (j.script ?? '').trim().length > 0);
   }
 
@@ -67,15 +76,70 @@ export class SupabaseStore implements Store {
       this.sb.from('edit_takes').select('*').eq('job_id', jobId).order('id').range(from, to));
   }
 
-  async insertVariantsIfNone(jobId: string, style: CaptionStyleId, drafts: VariantDraft[]): Promise<boolean> {
+  async insertVariantsIfNone(jobId: string, style: CaptionStyleId, drafts: VariantDraft[], timelines?: Timeline[]): Promise<boolean> {
     if (!drafts.length) return false;
     const have = await must<Array<{ id: string }>>('variants.exists', () => this.sb.from('edit_variants').select('id').eq('job_id', jobId).limit(1));
     if (have.length) return false;
-    const rows = drafts.map((d) => ({
+    const rows = drafts.map((d, i) => ({
       job_id: jobId, kind: d.kind, name: d.name, caption_style: style, items: d.items, duration_s: d.duration_s, status: 'queued',
+      ...(timelines?.[i] ? { timeline: timelines[i] } : {}),
     }));
-    await must('variants.insert', () => this.sb.from('edit_variants').insert(rows));
+    try {
+      await must('variants.insert', () => this.sb.from('edit_variants').insert(rows));
+    } catch (e) {
+      if (!timelines) throw e;
+      // no timeline column yet (migration 0006): insert without it
+      await must('variants.insert', () => this.sb.from('edit_variants').insert(rows.map(({ timeline: _t, ...r }: Record<string, unknown>) => r)));
+    }
     return true;
+  }
+
+  async saveTimeline(id: string, timeline: Timeline): Promise<void> {
+    await must('variants.timeline', () => this.sb.from('edit_variants').update({ timeline }).eq('id', id));
+  }
+
+  async claimNextFinal(): Promise<VariantRow | null> {
+    for (let i = 0; i < 3; i++) {
+      const head = await must<Array<{ id: string }>>('final.next', () =>
+        this.sb.from('edit_variants').select('id').eq('final_status', 'queued').order('final_requested_at', { ascending: true }).limit(1));
+      if (!head.length) return null;
+      const claimed = await must<VariantRow[]>('final.claim', () =>
+        this.sb.from('edit_variants')
+          .update({ final_status: 'rendering', final_progress: 1, final_message: 'Рендерирането започна.' })
+          .eq('id', head[0].id).eq('final_status', 'queued').select('*'));
+      if (claimed.length) return claimed[0];
+    }
+    return null;
+  }
+
+  async finalProgress(id: string, progress: number, message: string): Promise<void> {
+    await must('final.progress', () =>
+      this.sb.from('edit_variants').update({ final_progress: Math.max(0, Math.min(100, Math.round(progress))), final_message: message }).eq('id', id));
+  }
+
+  async markFinalReady(id: string, r: FinalResult): Promise<void> {
+    await must('final.ready', () =>
+      this.sb.from('edit_variants').update({
+        final_status: 'ready', final_progress: 100, final_message: null, final_drive_file_id: r.drive_file_id, final_drive_url: r.drive_url,
+        final_size_bytes: r.size_bytes, final_finished_at: new Date().toISOString(),
+      }).eq('id', id));
+  }
+
+  async markFinalError(id: string, message: string): Promise<void> {
+    await must('final.error', () => this.sb.from('edit_variants').update({ final_status: 'error', final_message: message }).eq('id', id));
+  }
+
+  async requeueStaleFinal(hours: number): Promise<number> {
+    const cutoff = new Date(Date.now() - hours * 3600_000).toISOString();
+    const rows = await must<Array<{ id: string }>>('final.stale', () =>
+      this.sb.from('edit_variants')
+        .update({ final_status: 'queued', final_progress: 0, final_message: 'Предишното рендериране прекъсна, пускам го отново.' })
+        .eq('final_status', 'rendering').lt('updated_at', cutoff).select('id'));
+    return rows.length;
+  }
+
+  async brandAssets(): Promise<BrandAssetRow[]> {
+    return must<BrandAssetRow[]>('brand_assets', () => this.sb.from('brand_assets').select('id,kind,name,storage_path,is_default').in('kind', ['lut', 'sfx']).order('name'));
   }
 
   async requeueStale(hours: number): Promise<number> {
@@ -191,5 +255,17 @@ export class SupabasePreviewStorage implements PreviewStorage {
       if (out.length >= limit) break;
     }
     return out;
+  }
+}
+
+/** Bucket `brand-assets` (LUTs and sound effects), read with the service role. */
+export class SupabaseAssetStorage implements AssetStorage {
+  constructor(private sb: SupabaseClient) {}
+
+  async download(storagePath: string, dest: string): Promise<void> {
+    const r = await this.sb.storage.from(BRAND_BUCKET).download(storagePath);
+    if (r.error || !r.data) throw new DbError('assets.download');
+    await mkdir(dirname(dest), { recursive: true });
+    await writeFile(dest, new Uint8Array(await r.data.arrayBuffer()));
   }
 }

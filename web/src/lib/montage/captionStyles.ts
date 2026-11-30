@@ -121,3 +121,11 @@ export const captionStyleOf = (id: CaptionStyleId | null | undefined): CaptionSt
 /** CSS font shorthand for canvas at a given size. */
 export const fontCss = (s: CaptionStyle, size: number): string =>
   `${s.fontItalic ? 'italic ' : ''}${s.fontWeight} ${size}px ${s.fontFamily}`;
+
+/** Vertical centre of `[текст: ...]` overlays: 30% of the frame height. */
+export const TEXT_OVERLAY_CENTER_Y = 576;
+
+/** The style used for `[текст]` overlays: same font and colour, block centred at 30% height, up to 2 lines, no animation. */
+export const textOverlayStyle = (s: CaptionStyle): CaptionStyle => ({
+  ...s, centerY: TEXT_OVERLAY_CENTER_Y, maxLines: 2, maxWidth: Math.min(s.maxWidth, 900), animation: null,
+});

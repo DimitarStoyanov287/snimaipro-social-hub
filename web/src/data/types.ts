@@ -1,5 +1,5 @@
 import type {
-  CaptionStyleId, EditJob, EditJobDetail, EditJobInput, EditVariant, EditVariantInput,
+  BrandAsset, BrandAssetInput, CaptionStyleId, EditJob, EditJobDetail, EditJobInput, EditVariant, EditVariantInput,
   AccountDaily, AccountSnapshot, IngestRun, PlannedPost, PlannedPostInput, PlannedPostPatch, PostMetric,
   PostOverview, PostResult, PostResultInput, PostResultPatch, PostTagPatch,
 } from '../types/db';
@@ -65,4 +65,14 @@ export interface DataApi {
   requeueVariant(id: string): Promise<EditVariant>;
   /** Signed URL for a preview object in the private 'previews' bucket, valid for one hour. */
   getPreviewUrl(path: string): Promise<string>;
+  /** Ask for a 1080p final of a ready variant: final_status queued, final_requested_at now, message cleared. */
+  requestFinal(variantId: string): Promise<EditVariant>;
+
+  // ----- brand assets (v5, bucket brand-assets + table brand_assets) -----
+  getBrandAssets(): Promise<BrandAsset[]>;
+  /** Uploads the file to the bucket, then inserts the row. Rolls the object back if the insert fails. */
+  uploadBrandAsset(input: BrandAssetInput): Promise<BrandAsset>;
+  /** One default per kind: others are unset first (partial unique index), then this one is set. */
+  setDefaultBrandAsset(id: string): Promise<void>;
+  deleteBrandAsset(id: string): Promise<void>;
 }

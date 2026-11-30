@@ -22,12 +22,12 @@ export default function FontsPanel() {
   }
 
   return (
-    <section className="panel mb-6 space-y-3" aria-labelledby="fonts-title" id="fonts">
+    <section className="panel space-y-3" aria-labelledby="fonts-title" id="fonts">
       <div>
         <h2 id="fonts-title" className="panel-title">Шрифтове</h2>
         <p className="mt-1 text-xs text-cream-dim">Helvetica Neue е лицензиран шрифт: качва се веднъж и остава частен за екипа.</p>
       </div>
-      <ul className="grid gap-2 md:grid-cols-2">
+      <ul className="grid gap-2">
         {BRAND_FONTS.map((f) => (
           <FontRow key={f.file} font={f} state={snap.state[f.file]} busy={busy === f.file} onPick={(file) => pick(f, file)} />
         ))}

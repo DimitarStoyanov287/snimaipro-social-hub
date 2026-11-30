@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
-  CaptionStyleId, EditClip, EditJob, EditJobDetail, EditJobInput, EditSegment, EditTake, EditVariant, EditVariantInput,
+  BrandAsset, BrandAssetInput, CaptionStyleId, EditClip, EditJob, EditJobDetail, EditJobInput, EditSegment, EditTake, EditVariant, EditVariantInput,
   AccountDaily, AccountSnapshot, IngestRun, PlannedPost, PlannedPostInput, PlannedPostPatch, PostLatest,
   PostMetric, PostOverview, PostResult, PostResultInput, PostResultPatch,
 } from '../types/db';
@@ -22,6 +22,7 @@ const numOrNull = (v: unknown): number | null => (v == null ? null : Number(v));
 // PostgREST can return numeric columns as strings; the UI always works with numbers.
 const asJob = (r: EditJob): EditJob => ({
   ...r, caption_style: r.caption_style === 'B' ? 'B' : 'A', timeline_fps: numOrNull(r.timeline_fps), progress: num(r.progress), script_lines: Array.isArray(r.script_lines) ? r.script_lines : [],
+  script_doc: r.script_doc && typeof r.script_doc === 'object' ? r.script_doc : null,
 });
 const asClip = (r: EditClip): EditClip => ({ ...r, duration_s: num(r.duration_s), fps: numOrNull(r.fps) });
 const asSegment = (r: EditSegment): EditSegment => ({
@@ -34,7 +35,15 @@ const asTake = (r: EditTake): EditTake => ({
 const asVariant = (r: EditVariant): EditVariant => ({
   ...r, caption_style: r.caption_style === 'B' ? 'B' : 'A', items: Array.isArray(r.items) ? r.items : [],
   duration_s: numOrNull(r.duration_s), progress: num(r.progress),
+  // Columns from migration 0006: absent before it is applied.
+  timeline: r.timeline && typeof r.timeline === 'object' ? r.timeline : null,
+  final_status: r.final_status ?? null, final_progress: num(r.final_progress ?? 0), final_message: r.final_message ?? null,
+  final_drive_file_id: r.final_drive_file_id ?? null, final_drive_url: r.final_drive_url ?? null,
+  final_size_bytes: numOrNull(r.final_size_bytes), final_requested_at: r.final_requested_at ?? null, final_finished_at: r.final_finished_at ?? null,
 });
+const asAsset = (r: BrandAsset): BrandAsset => ({ ...r, duration_s: numOrNull(r.duration_s), bpm: numOrNull(r.bpm) });
+const ASSET_HINT = 'Брандовите файлове още не са включени в базата данни (липсва миграция 0006).';
+const FINAL_HINT = 'Финалният рендер още не е включен в базата данни (липсва миграция 0006).';
 const VARIANT_HINT = 'Вариантите още не са включени в базата данни (липсва миграция 0005).';
 const isMissingTable = (e: DbError | null) => !!e && (e.code === '42P01' || e.code === 'PGRST205');
 
@@ -148,11 +157,15 @@ export function createSupabaseApi(sb: SupabaseClient): DataApi {
       return (check<EditJob[]>(res as never) ?? []).map(asJob);
     },
     async createEditJob(input: EditJobInput) {
-      let res = await sb.from('edit_jobs').insert({ language: 'bg', ...input }).select('*').single();
-      // Before migration 0004 the column does not exist: create the job without it.
-      if (res.error && input.caption_style && /caption_style/.test(res.error.message)) {
-        const { caption_style: _drop, ...rest } = input;
-        res = await sb.from('edit_jobs').insert({ language: 'bg', ...rest }).select('*').single();
+      let payload: Record<string, unknown> = { language: 'bg', ...input };
+      let res = await sb.from('edit_jobs').insert(payload).select('*').single();
+      // Older databases lack newer columns: drop the one that is missing and try again.
+      for (const col of ['script_doc', 'caption_style']) {
+        if (res.error && col in payload && new RegExp(col).test(res.error.message)) {
+          const { [col]: _drop, ...rest } = payload;
+          payload = rest;
+          res = await sb.from('edit_jobs').insert(payload).select('*').single();
+        }
       }
       return asJob(check<EditJob>(res as never));
     },
@@ -235,6 +248,55 @@ export function createSupabaseApi(sb: SupabaseClient): DataApi {
       const res = await sb.from('edit_variants')
         .update({ status: 'queued', progress: 0, message: null }).eq('id', id).select('*').single();
       return asVariant(check<EditVariant>(res as never));
+    },
+    async requestFinal(id) {
+      const res = await sb.from('edit_variants')
+        .update({ final_status: 'queued', final_progress: 0, final_message: null, final_requested_at: new Date().toISOString(), final_finished_at: null })
+        .eq('id', id).select('*').single();
+      if (res.error && /final_/.test(res.error.message)) throw new Error(FINAL_HINT);
+      return asVariant(check<EditVariant>(res as never));
+    },
+
+    async getBrandAssets() {
+      const res = await sb.from('brand_assets').select('*').order('kind').order('name');
+      if (isMissingTable(res.error)) throw new Error(ASSET_HINT);
+      return (check<BrandAsset[]>(res as never) ?? []).map(asAsset);
+    },
+    async uploadBrandAsset(input: BrandAssetInput) {
+      const ext = (input.file.name.match(/\.([A-Za-z0-9]{1,5})$/)?.[1] ?? 'bin').toLowerCase();
+      const path = `${input.kind}/${crypto.randomUUID()}.${ext}`;
+      const up = await sb.storage.from('brand-assets').upload(path, input.file, { upsert: false, contentType: input.file.type || undefined });
+      if (up.error) throw new Error(`Качването не успя: ${up.error.message}`);
+      const row = {
+        kind: input.kind, name: input.name, storage_path: path, is_default: false,
+        license: input.license ?? null, source_url: input.source_url ?? null, notes: input.notes ?? null,
+      };
+      const res = await sb.from('brand_assets').insert(row).select('*').single();
+      if (res.error) {
+        await sb.storage.from('brand-assets').remove([path]);
+        if (isMissingTable(res.error)) throw new Error(ASSET_HINT);
+        if (res.error.code === '23505') throw new Error('Вече има файл с това име.');
+        throw new Error(res.error.message);
+      }
+      const made = asAsset(res.data as BrandAsset);
+      if (input.is_default) { await this.setDefaultBrandAsset(made.id); made.is_default = true; }
+      return made;
+    },
+    async setDefaultBrandAsset(id) {
+      const cur = await sb.from('brand_assets').select('kind').eq('id', id).maybeSingle();
+      const kind = check<{ kind: string } | null>(cur as never)?.kind;
+      if (!kind) throw new Error('Файлът не е намерен.');
+      const off = await sb.from('brand_assets').update({ is_default: false }).eq('kind', kind).eq('is_default', true);
+      check(off as never);
+      const on = await sb.from('brand_assets').update({ is_default: true }).eq('id', id).select('id');
+      check(on as never);
+    },
+    async deleteBrandAsset(id) {
+      const cur = await sb.from('brand_assets').select('storage_path').eq('id', id).maybeSingle();
+      const path = check<{ storage_path: string } | null>(cur as never)?.storage_path;
+      const res = await sb.from('brand_assets').delete().eq('id', id).select('id');
+      check(res as never);
+      if (path) await sb.storage.from('brand-assets').remove([path]);
     },
     async getPreviewUrl(path) {
       const res = await sb.storage.from('previews').createSignedUrl(path, 3600);
