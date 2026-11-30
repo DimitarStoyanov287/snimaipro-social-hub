@@ -206,3 +206,84 @@ name, duration, status/progress, "Избери" (sets `selected`, one per job), 
 `montage.yml` cron becomes every 5 minutes; the cheap pre-check counts queued jobs **or** queued variants
 (and stale ones). Renderer runs after the worker in the same job: `npm ci` in `render/`, then
 `npx tsx render/main.ts`. A variant stuck in `rendering` for over 2 hours is re-queued.
+
+## v5 phase 0+1: finished Reels without DaVinci (contract: `supabase/migrations/0006_final_render.sql`)
+
+Based on `reports/Автоматичен видео едитор за Reels.md` (research, Nov 2026). Engine decision:
+**ffmpeg renders preview and final from one timeline JSON**; captions/text stay on the shared canvas
+module. Remotion Player for browser editing comes in a later phase.
+
+### Script format ("сценарий") v1
+Plain text in the job form (and planner script). Parsed in the web by
+`parseScriptDoc(text: string): ScriptDoc` in `web/src/lib/montage/scriptdoc.ts` (pure, also imported by the renderer).
+```
+---
+стил: A            # A | B (caption style), optional
+зуум: авто         # авто | не : automatic jump-cut zoom alternation, default авто
+---
+# Сцена 1: Hook
+МИТКО: Колко струва **камера** за един снимачен ден? [зуум]
+[текст: 3000 евро?]
+[звук: whoosh]
+[преход: whip]
+# Сцена 2
+МИТКО: В snimai.pro я наемаш от колега за **50 евро** на ден.
+// бележка за екипа, игнорира се
+[пауза 0.4]
+МИТКО: Линк в профила. [CTA]
+```
+Rules:
+- Front matter between `---` lines is optional (`ключ: стойност`).
+- `# ...` starts a scene (number taken from the heading if present). `// ...` lines are ignored.
+- Spoken line: `ИМЕ: текст` (speaker = up to 20 Cyrillic/Latin letters/spaces before the first colon, uppercase) or any other non-empty text line. Long lines are NOT re-split: one spoken line = one take to find.
+- `**дума**` inside a spoken line: emphasis (caption highlight is phase 2; now: punch-in zoom at that word).
+- Inline tags at the end of a spoken line apply to that line: `[зуум]`, `[CTA]`, `[текст: ...]`.
+- Standalone tag lines apply to the boundary **after the previous spoken line** (before the next):
+  `[преход: cut|fade|whip|punch]`, `[звук: <name>]` (sfx at the boundary), `[пауза <seconds>]`.
+  `[текст: ...]` on its own line attaches to the **next** spoken line.
+- Parsed but rendered in later phases: `[музика: старт|спад|стоп|удар]`, `[Б-рол: <ID> <описание>]`.
+- Unknown tags are kept in `warnings` (shown in the form), never fail.
+- `ScriptDoc = { meta: {style?, zoom: 'авто'|'не'}, lines: Line[], boundaries: Boundary[], warnings: string[] }`
+  `Line = { idx, scene, speaker|null, text /* spoken text, tags and ** removed */, emphasis: number[] /* word indices in text */, zoom: boolean, cta: boolean, overlayText: string|null, broll: {id, description}|null, music: string|null }`
+  `Boundary = { afterLine /* idx, -1 = before first */, transition: 'cut'|'fade'|'whip'|'punch', sfx: string[], pauseS: number }`
+- The web stores `script_doc` and `script_lines = lines.map(l => l.text)` on the job. The worker uses those lines as-is when `script_doc` is set.
+
+### Spoken markers (worker, Python)
+Detected in transcripts (normalised, digits or words): `сцена <N>[,] дубъл <M>` (slate), `стоп[,] отново`
+(fluff: the take before it in the same clip is penalised, score x0.5), `пазим` within 3 s after a take
+(+0.15, capped at 1.0), `не става` within 3 s after a take (score x0.3). Marker words are never part of a take's
+text or captions: take spans must not include them and the caption builder skips them. Slate numbers are stored in
+`edit_takes` text as-is (no schema change); a take whose clip slate says scene N gets +0.05 when it matches line's scene.
+
+### Timeline v1 (`edit_variants.timeline`, built by `buildTimeline()` in `web/src/lib/montage/timeline.ts`)
+```json
+{ "version": 1, "fps": 30, "width": 1080, "height": 1920, "durationMs": 28400,
+  "video": [ { "id": "v0", "clipId": 12, "srcInMs": 1230, "srcOutMs": 4560, "atMs": 0, "durMs": 3330,
+               "scale": 1.0, "punch": [ { "atMs": 900, "durMs": 1200, "scale": 1.12 } ],
+               "transitionIn": { "type": "cut", "durMs": 0 } } ],
+  "overlays": [ { "kind": "caption", "atMs": 200, "durMs": 1400, "text": "Колко струва", "style": "A" },
+                { "kind": "text", "atMs": 0, "durMs": 3330, "text": "3000 евро?", "style": "A" } ],
+  "audio": { "voiceGainDb": 0, "sfx": [ { "name": "whoosh", "atMs": 3200, "gainDb": -6 } ], "music": null },
+  "grade": { "lut": "snimai-warm" } }
+```
+- Times in integer ms snapped to 30 fps frames. Video items come from the variant items (take in/out + handles).
+- `transitionIn` from the boundary before the line. `fade` = 200 ms crossfade (video `xfade=fade`, audio `acrossfade`), `whip` = 250 ms `xfade=slideleft` plus an automatic `whoosh` sfx at -8 dB if that asset exists and no sfx is set, `punch` = cut where the incoming item starts at scale 1.12, `cut` = 0 ms.
+- Jump-cut zoom when `zoom: авто`: items alternate scale 1.00 / 1.08 on consecutive cuts within the same scene; `[зуум]` lines use 1.12 for the whole item; emphasis words add a `punch` (1.12) from the word start to the end of its caption cue (min 600 ms).
+- `pauseS` extends the previous item by holding its last frame (video `tpad=stop_mode=clone`) with silence.
+- Text overlays (`[текст]`) render with the caption module in the current style, at 30% height (y=576), max 2 lines.
+- Short variant never drops a line with `cta`. Hook variant keeps the `cta` line last.
+- Grade: the brand LUT marked `is_default` unless the script front matter names another (`лут: <name>`), or none.
+
+### Render (Node renderer, same code path for preview and final)
+1. Per clip (once per job, cached on the runner): probe; if HDR (`color_transfer` arib-std-b67 or smpte2084) tonemap to SDR bt709 (`zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p`); apply LUT (`lut3d=file=...:interp=tetrahedral`); CFR 30 fps.
+2. Render each timeline item as a segment (trim, scale/crop cover to target size, scale/punch via `scale+crop` with `enable` windows), audio voice chain per segment: `highpass=f=80,afftdn=nf=-25,acompressor=threshold=-18dB:ratio=3:attack=5:release=120`.
+3. Join: plain concat for cuts; `xfade`/`acrossfade` pairwise only where a transition exists (avoid one giant graph).
+4. Overlay the caption+text track (one transparent concat stream as today). Mix sfx (`adelay` + `amix` with `normalize=0`, gains from timeline). Music is phase 2.
+5. Loudness: two-pass `loudnorm=I=-14:TP=-1.5:LRA=11:linear=true` then `aresample=48000`.
+6. Encode. Preview: 540x960, CRF 28, veryfast, AAC 96k (as today). **Final**: 1080x1920, libx264 High, CRF 18, preset medium, yuv420p, bt709 tags, AAC 192k 48 kHz, `+faststart`.
+7. Final upload: Google Drive folder `DRIVE_OUTPUT_FOLDER_ID` (a folder in a **Shared drive** where the service account is Content manager; `supportsAllDrives=true`), file name `YYYY-MM-DD {job title} {variant name}.mp4`. Store file id, `webViewLink`, size; `final_status=ready`.
+8. Timings logged per stage (phase 0 benchmark). Logs never contain text, names or script.
+
+### Start now (web)
+Vercel serverless function `web/api/dispatch.ts`: POST with the user's Supabase access token; verifies it with Supabase
+(`/auth/v1/user`) and that the email is in `allowed_users` (service role read via `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` server env), then calls GitHub `POST /repos/DimitarStoyanov287/snimaipro-social-hub/actions/workflows/montage.yml/dispatches` with `GITHUB_DISPATCH_TOKEN` (fine-grained, Actions read/write on this repo only). Rate limit: max 1 dispatch per 60 s (in-memory best effort + checks for an in-progress run via the GitHub API). The web calls it after creating a job, after "Рендерирай пак", and after requesting a final.
