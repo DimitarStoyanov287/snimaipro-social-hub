@@ -209,7 +209,7 @@ name, duration, status/progress, "Избери" (sets `selected`, one per job), 
 
 ## v5 phase 0+1: finished Reels without DaVinci (contract: `supabase/migrations/0006_final_render.sql`)
 
-Based on `reports/Автоматичен видео едитор за Reels.md` (research, Nov 2026). Engine decision:
+Based on `docs/research/Автоматичен видео едитор за Reels.md` (research, Nov 2026). Engine decision:
 **ffmpeg renders preview and final from one timeline JSON**; captions/text stay on the shared canvas
 module. Remotion Player for browser editing comes in a later phase.
 
