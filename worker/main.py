@@ -5,6 +5,7 @@ never transcript text, file names or script text.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
@@ -27,6 +28,34 @@ _FAR_FUTURE = datetime.max.replace(tzinfo=timezone.utc)
 
 def _ext(name: str) -> str:
     return os.path.splitext(name)[1].lower() or ".bin"
+
+
+def resolve_script(job: dict) -> tuple[list[str], list[int | None], bool]:
+    """(lines, scene per line, from_doc). With `script_doc` the web's `script_lines` are used as-is
+    (no re-splitting); older jobs keep the splitter and have no scenes."""
+    doc = job.get("script_doc")
+    if isinstance(doc, str):
+        try:
+            doc = json.loads(doc)
+        except ValueError:
+            doc = None
+    if not isinstance(doc, dict):
+        return split_script(job.get("script")), [], False
+    doc_lines = [l for l in (doc.get("lines") or []) if isinstance(l, dict)]
+    lines = job.get("script_lines")
+    if isinstance(lines, str):
+        try:
+            lines = json.loads(lines)
+        except ValueError:
+            lines = None
+    if not isinstance(lines, list):
+        lines = [str(l.get("text", "")) for l in doc_lines]
+    lines = [str(l) for l in lines]
+    scenes: list[int | None] = []
+    for pos in range(len(lines)):
+        sc = doc_lines[pos].get("scene") if pos < len(doc_lines) else None
+        scenes.append(sc if isinstance(sc, int) and not isinstance(sc, bool) else None)
+    return lines, scenes, True
 
 
 def process_job(job: dict, db, drive, transcriber, probe=media_mod.probe, extract_wav=media_mod.extract_wav) -> None:
@@ -110,15 +139,23 @@ def process_job(job: dict, db, drive, transcriber, probe=media_mod.probe, extrac
         clips_for_takes.append((clip_id, i, all_words))
     db.insert_segments(seg_rows)
 
-    lines = split_script(job.get("script"))
-    db.set_script_lines(job_id, lines)
+    lines, scenes, from_doc = resolve_script(job)
+    if not from_doc:
+        db.set_script_lines(job_id, lines)
     take_count = 0
     if lines:
         db.progress(job_id, 95, "Търсене на дублите за всеки ред от сценария.")
-        streams = [(cid, order, takes_mod.build_stream(w)) for cid, order, w in clips_for_takes]
+        streams = [(cid, order, takes_mod.build_stream(w, lines)) for cid, order, w in clips_for_takes]
+        counts: dict[str, int] = {}
+        for _, _, st in streams:
+            for m in st.markers:
+                counts[m.kind] = counts.get(m.kind, 0) + 1
+        if counts:
+            log.info("job %s: spoken markers %s", job_id, dict(sorted(counts.items())))
         take_rows: list[dict] = []
         for line_idx, line in enumerate(lines):
-            for row in takes_mod.takes_for_line(line_idx, line, streams):
+            scene = scenes[line_idx] if line_idx < len(scenes) else None
+            for row in takes_mod.takes_for_line(line_idx, line, streams, scene):
                 row["job_id"] = job_id
                 take_rows.append(row)
         db.insert_takes(take_rows)
